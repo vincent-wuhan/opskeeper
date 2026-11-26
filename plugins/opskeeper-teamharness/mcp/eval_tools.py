@@ -23,6 +23,9 @@ D3：工具名为 eval.list_scenarios / eval.run / eval.get_status / eval.get_re
   已经落定的终态（`_finish` 只在非终态时改写）。
 * **同一剧本同时只允许一个运行实例**：`RunRegistry` 维护 per-scenario 锁，
   重入时返回带既有 `run_id` 的 JSON-RPC 错误。
+* **退出落盘（3.7）**：atexit + 懒安装的 SIGTERM 处理器共用 `interrupt_all_for_exit()`：
+  运行中的 run 标记 `interrupted`，**总是**写 `summary.json`/`summary.md`（零计数也写）
+  并原子写 `run.json`；重启后 `eval.get_report` 读盘时以 `run.json` 的 `status` 为准。
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ import importlib.util
 import json
 import logging
 import os
+import signal
+import sys
 import threading
 import time
 import uuid
@@ -56,6 +61,14 @@ TERMINAL_STATES = frozenset({"pass", "fail", "timeout", "error", "interrupted"})
 
 # 运行中（未终态）的状态
 ACTIVE_STATES = frozenset({"pending", "running"})
+
+
+def timeout_message(record: "RunRecord") -> str:
+    """超终态 timeout 的统一 error 文案（worker 与主控共用）。"""
+    return f"scenario {record.scenario!r} exceeded timeout of {record.timeout_seconds}s"
+
+# 退出时写入 run 目录的运行状态文件名（3.7：interrupted 落盘 + 重启后可读）
+RUN_STATUS_FILENAME = "run.json"
 
 # JSON-RPC 错误码
 INVALID_PARAMS = -32602
@@ -84,8 +97,6 @@ def _load_module(module_name: str, file_path: Path) -> Any:
     裸名 `backend`，而 `eval/backend.py` 需要 `sys.modules["auth"]` 命中
     `mcp/server.py` 已导入的同一个 auth 模块。
     """
-    import sys
-
     existing = sys.modules.get(module_name)
     if existing is not None and getattr(existing, "__file__", None) == str(file_path):
         return existing
@@ -109,8 +120,6 @@ def _load_auth_module() -> Any:
     `sys.modules["auth"]`（mcp/server.py 已 `import auth` 时就是同一个对象，
     所以 MissingCredentialsError 是同一个类）。
     """
-    import sys
-
     existing = sys.modules.get("auth")
     if existing is not None and hasattr(existing, "has_gateway_key"):
         return existing
@@ -155,11 +164,17 @@ def _scenario_names() -> list[str]:
 
 # ── RunRegistry ───────────────────────────────────────────────────────────
 class RunRecord:
-    """一次 eval 运行的内存状态。"""
+    """一次 eval 运行的内存状态。
+
+    ``started_at`` 是墙上时钟（仅供 ``snapshot`` 展示 ISO 时间）；超时预算不以它为基准，
+    而以 ``deadline_monotonic``（``time.monotonic()``，**在 create 时即固定**）为基准，
+    因为 ``time.time()`` 不是单调的，NTP 校时会让 "已耗时" 突变。
+    """
 
     __slots__ = (
         "run_id", "scenario", "status", "started_at", "finished_at",
         "results", "error", "out_dir", "thread", "timeout_seconds",
+        "deadline_monotonic",
     )
 
     def __init__(self, run_id: str, scenario: str, out_dir: Path, timeout_seconds: float) -> None:
@@ -173,6 +188,12 @@ class RunRecord:
         self.out_dir = out_dir
         self.thread: Optional[threading.Thread] = None
         self.timeout_seconds = timeout_seconds
+        # 超时预算从「创建」起算（早于 worker 线程启动，所以对运行方是保守的）。
+        self.deadline_monotonic = time.monotonic() + timeout_seconds
+
+    def exceeded_timeout(self) -> bool:
+        """预算是否已用尽（单调钟）。"""
+        return time.monotonic() >= self.deadline_monotonic
 
     def snapshot(self) -> dict[str, Any]:
         """状态快照：status / 已耗时 / 已完成的剧本列表。"""
@@ -254,24 +275,42 @@ class RunRegistry:
             if record is not None:
                 record.results.append(result)
 
-    def finish(self, run_id: str, status: str, error: Optional[str] = None) -> bool:
+    def finish(self, run_id: str, status: str, error: Optional[str] = None,
+               enforce_deadline: bool = False) -> bool:
         """落定终态。已是终态则不覆盖（返回 False）。
 
-        这一条是超时语义的正确性保证：剧本线程晚到结束时调用 `_finish(...,"pass")`
+        这一条是超时语义的正确性保证：剧本线程晚到结束时调用 `finish(...,"pass")`
         不会覆盖主控线程已经写入的 `timeout`。
+
+        ``enforce_deadline=True``（worker 线程落定 pass/fail 时使用）：在同一把锁内
+        先检查 ``record.exceeded_timeout()``——预算已用尽则改写为 ``timeout``，
+        而不是 pass/fail。这样「pass 还是 timeout」只由 **(剧本完成时刻, deadline)**
+        决定，与 worker / 主控两个线程谁先拿到锁无关：主控晚调度时 worker 自己也会
+        把超预算的运行标成 timeout，不存在「worker 抢先写 pass、主控只能干看」的时序。
+        ``status="timeout"`` / ``"error"`` / ``"interrupted"`` 时不做这个检查。
         """
+        timeout_error: Optional[str] = None
         with self._lock:
             record = self._runs.get(run_id)
             if record is None:
                 return False
             if record.status in TERMINAL_STATES:
                 return False
+            if enforce_deadline and status in ("pass", "fail") and record.exceeded_timeout():
+                timeout_error = timeout_message(record)
+                status = "timeout"
+                error = timeout_error
             record.status = status
             record.error = error
             record.finished_at = time.time()
             if self._scenario_locks.get(record.scenario) == run_id:
                 self._scenario_locks.pop(record.scenario, None)
-            return True
+        if timeout_error is not None:
+            log.warning(
+                "eval run timeout (worker finished over budget): run_id=%s scenario=%s",
+                run_id, record.scenario,
+            )
+        return True
 
     def mark_interrupted(self) -> list[str]:
         """把仍在运行的记录标记为 interrupted（server 退出钩子用）。"""
@@ -339,8 +378,12 @@ def _execute_scenario(record: RunRecord) -> None:
             REGISTRY.append_result(record.run_id, result_dict)
             # 落盘：<scenario>.json / summary.json / summary.md
             runner.write_reports([result], record.out_dir)
-            # 终态：pass / fail 由剧本自身的 status 决定
-            REGISTRY.finish(record.run_id, "pass" if result.status == "pass" else "fail")
+            # 终态：pass / fail 由剧本自身的 status 决定。enforce_deadline=True：
+            # 主控晚调度时由 worker 自己把超预算的运行标成 timeout（见 RunRegistry.finish）。
+            REGISTRY.finish(
+                record.run_id, "pass" if result.status == "pass" else "fail",
+                enforce_deadline=True,
+            )
     except backend_mod.MissingCredentialsError as exc:
         # 缺凭据（real 模式无 GatewayKey）：记 error，不让线程崩掉
         REGISTRY.finish(record.run_id, "error", error=str(exc))
@@ -356,6 +399,8 @@ def start_run(record: RunRecord) -> None:
     继续跑（daemon，不阻塞进程退出），但它结束时调用的 `finish` 不会覆盖
     已经落定的 `timeout`。
     """
+    # 第一次真正有 run 需要保护时才安装 SIGTERM 处理器（见 install_sigterm_handler）
+    install_sigterm_handler()
     worker = threading.Thread(
         target=_execute_scenario,
         args=(record,),
@@ -375,47 +420,140 @@ def start_run(record: RunRecord) -> None:
 
 
 def _supervise(record: RunRecord, worker: threading.Thread) -> None:
-    """主控：join(timeout)。超时 → 终态 timeout（worker 后续完成不覆盖）。"""
+    """主控：join(timeout) 后按「有效耗时 vs 预算」落定终态。
+
+    .. rubric:: 超时判定规则（确定性，不依赖线程调度时序）
+
+       预算基准 = ``record.deadline_monotonic``（create 时用 ``time.monotonic()`` 固定，
+       ``started_at + timeout``），与主控线程何时被调度无关。``worker.join(timeout)``
+       返回后，按顺序判定：
+
+       1. worker 仍存活（join 真的等满了 timeout）→ ``timeout``；
+       2. worker 已结束、记录仍非终态、且 ``record.exceeded_timeout()`` → ``timeout``：
+          这就是「主控被晚调度」——剧本实际耗时已超预算，只是 join 在一具已结束的
+          线程上立即返回，不能因此把一次超时的运行误判为成功；
+       3. worker 已结束、记录仍非终态、且仍在预算内 → ``error``（剧本线程没来得及
+          落定结果就退出了，属于异常，不是超时）；
+       4. 记录已是终态 → 不动（worker 已落定）。worker 落定 pass/fail 时走的是
+          ``finish(..., enforce_deadline=True)``：**它在同一把锁内检查同一个 deadline**，
+          超预算就自己写成 timeout。所以主控晚调度、worker 抢先落定的情形已经被
+          worker 侧纠正，这里不需要也不能再覆盖终态（终态不可变是 3.5 的契约）。
+
+       不变量：**在预算内完成的运行永远是 pass/fail（绝不会因主控晚到被误标 timeout）；
+       超过预算的运行永远是 timeout（哪怕主控晚到、worker 已自行结束）。**
+
+    为什么不能只用 ``worker.is_alive()``：join 在已结束的线程上立即返回，主控晚
+    调度时 worker 早就跑完，``is_alive()`` 为 False，而剧本实际耗时可能是预算的
+    数倍——``alert_storm`` + ``timeout=0.001`` 曾有 ~30% 概率因此被判成 ``pass``。
+    """
     REGISTRY.mark_running(record.run_id)
     worker.join(record.timeout_seconds)
     if worker.is_alive():
-        REGISTRY.finish(
-            record.run_id, "timeout",
-            error=f"scenario {record.scenario!r} exceeded timeout of {record.timeout_seconds}s",
-        )
+        # 规则 1
+        REGISTRY.finish(record.run_id, "timeout", error=timeout_message(record))
         log.warning("eval run timeout: run_id=%s scenario=%s", record.run_id, record.scenario)
         return
-    # worker 已结束：若 worker 已落定终态（pass/fail/error），这里不再改写；
-    # 只有 worker 还没来得及落定（例如极端时序）才兜底为 error。
-    snapshot = REGISTRY.get(record.run_id)
-    if snapshot is not None and snapshot.status not in TERMINAL_STATES:
-        REGISTRY.finish(record.run_id, "error", error="scenario finished without a result")
+    current = REGISTRY.get(record.run_id)
+    if current is None or current.status in TERMINAL_STATES:
+        # 规则 4：worker 已落定（含 worker 侧按 deadline 自纠为 timeout 的情况）
+        return
+    if record.exceeded_timeout():
+        # 规则 2：worker 已结束但运行超出预算（主控晚调度）→ timeout
+        REGISTRY.finish(record.run_id, "timeout", error=timeout_message(record))
+        log.warning(
+            "eval run timeout (supervisor scheduled late): run_id=%s scenario=%s",
+            record.run_id, record.scenario,
+        )
+        return
+    # 规则 3：worker 已结束、未超预算、却没有落定结果 → 兜底 error
+    REGISTRY.finish(record.run_id, "error", error="scenario finished without a result")
 
 
 # ── 退出钩子（3.7）────────────────────────────────────────────────────────
-def _flush_interrupted() -> None:
-    """server 退出时把仍在运行的 eval 标记为 interrupted，并落盘增量报告。
+# 退出落盘的互斥：atexit 与 SIGTERM 处理器可能先后（甚至嵌套）调用 flush，
+# 非阻塞拿锁保证不会在退出路径上死锁；拿不到锁说明另一个路径正在写，直接返回。
+_FLUSH_LOCK = threading.Lock()
+_FLUSH_DONE = False
+_SIGTERM_INSTALLED = False
 
-    剧本线程此时可能还在跑（daemon 线程随进程一起被终止），所以这里写一份
-    「已完成部分」的增量报告到 eval/reports/<run_id>/。
+
+def _write_run_status(record: RunRecord, status: str) -> None:
+    """把运行状态原子写入 eval/reports/<run_id>/run.json（temp + os.replace）。
+
+    这是进程重启后 ``eval.get_report`` 判断「该 run 以 interrupted 结束」的唯一依据：
+    summary.json 只有零计数，无法区分「被中断」和「真的跑了 0 个」。写 run.json 不依赖
+    eval/ 模块能否加载（它是独立于 runner.write_reports 的一步）。
     """
+    record.out_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "run_id": record.run_id,
+        "scenario": record.scenario,
+        "status": status,
+        "started_at": datetime.fromtimestamp(record.started_at, timezone.utc).isoformat(),
+        "finished_at": (
+            datetime.fromtimestamp(record.finished_at, timezone.utc).isoformat()
+            if record.finished_at is not None else None
+        ),
+        "timeout_seconds": record.timeout_seconds,
+        "error": record.error,
+        "completed": [r.get("name") for r in record.results if r.get("name")],
+    }
+    target = record.out_dir / RUN_STATUS_FILENAME
+    tmp = record.out_dir / (RUN_STATUS_FILENAME + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(str(tmp), str(target))
+
+
+def interrupt_all_for_exit() -> list[str]:
+    """进程退出路径：把仍在运行的 eval 标记为 interrupted 并**总是**落盘。
+
+    对每个被中断的 run：
+      1. 先写 ``run.json``（status=interrupted）——不依赖 eval/ 模块；
+      2. 再调 ``runner.write_reports(record.results or [], out_dir)`` 写
+         summary.json / summary.md（以及已完成剧本的 <scenario>.json）。
+         ``results`` 为空时也要写：零计数 summary + run.json 才能让重启后的
+         ``eval.get_report`` 看到一份完整、可解释的报告，而不是空目录。
+
+    幂等：可被 atexit 与 SIGTERM 处理器先后调用；第二次调用拿不到锁即返回 []。
+    返回本次（真正执行时）标记为 interrupted 的 run_id 列表。
+    """
+    global _FLUSH_DONE
+    if not _FLUSH_LOCK.acquire(blocking=False):
+        return []
     try:
+        if _FLUSH_DONE:
+            return []
+        _FLUSH_DONE = True
         interrupted = REGISTRY.mark_interrupted()
         for run_id in interrupted:
             record = REGISTRY.get(run_id)
             if record is None:
                 continue
             try:
+                _write_run_status(record, "interrupted")
+            except Exception:  # pragma: no cover - 落盘失败不应影响退出
+                log.exception("failed to write run status for interrupted eval: run_id=%s", run_id)
+                continue
+            try:
                 runner = load_runner()
                 results = [_as_scenario_result(runner, r) for r in record.results]
-                if results:
-                    runner.write_reports(results, record.out_dir)
+                runner.write_reports(results, record.out_dir)
             except Exception:  # pragma: no cover - 落盘失败不应影响退出
                 log.exception("failed to flush interrupted eval report: run_id=%s", run_id)
         if interrupted:
-            log.warning("marked %d eval run(s) as interrupted on exit: %s", len(interrupted), interrupted)
+            log.warning(
+                "marked %d eval run(s) as interrupted on exit: %s", len(interrupted), interrupted,
+            )
+        return interrupted
     except Exception:  # pragma: no cover
-        pass
+        return []
+    finally:
+        _FLUSH_LOCK.release()
+
+
+def _flush_interrupted() -> None:
+    """atexit 钩子（保留旧名便于 server 侧 / 测试引用）。"""
+    interrupt_all_for_exit()
 
 
 def _as_scenario_result(runner: Any, raw: dict[str, Any]) -> Any:
@@ -431,6 +569,57 @@ def _as_scenario_result(runner: Any, raw: dict[str, Any]) -> Any:
     )
 
 
+def reset_exit_flush_for_tests() -> None:
+    """测试辅助：重置退出落盘的幂等标记（生产代码不调用）。"""
+    global _FLUSH_DONE
+    with _FLUSH_LOCK:
+        _FLUSH_DONE = False
+
+
+def _handle_sigterm(signum: int, frame: Any) -> None:  # pragma: no cover - 子进程测试覆盖
+    """SIGTERM → 走同一条退出落盘路径，再 ``sys.exit(0)`` 让 atexit 也跑一遍。
+
+    ``interrupt_all_for_exit`` 幂等，所以 atexit 的第二次调用是空操作。
+    用 ``sys.exit`` 而不是 ``os._exit``：前者会跑 atexit、刷新 stdout 缓冲，
+    把正在写一半的 JSON-RPC 响应补齐；只有在极端情况下（主线程卡在不可中断的
+    C 调用里）Python 才会延迟执行本处理器，那种情况容器 stop 最终会 SIGKILL，
+    不是这里能兜的。
+    """
+    log.warning("received SIGTERM; flushing interrupted eval runs before exit")
+    try:
+        interrupt_all_for_exit()
+    except Exception:
+        log.exception("flush on SIGTERM failed")
+    sys.exit(0)
+
+
+def install_sigterm_handler() -> bool:
+    """在**第一次 eval.run 启动时**安装 SIGTERM 处理器（而不是在 import 时）。
+
+    从库模块 import 时无条件改信号处置是不安全的（宿主可能已有自己的 SIGTERM
+    语义，Windows 上 ``signal.SIGTERM`` 行为也不同）。所以：
+      * 只在真正有 run 需要保护时（``start_run``）安装，且只装一次；
+      * 只在主线程里装（Python 只允许主线程调用 ``signal.signal``，否则 ValueError）；
+      * 任何失败（无 SIGTERM、非主线程、平台不支持）都静默降级——atexit 仍兜底
+        正常退出 / KeyboardInterrupt 路径。
+    返回是否安装成功。
+    """
+    global _SIGTERM_INSTALLED
+    if _SIGTERM_INSTALLED:
+        return True
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is None:
+        return False
+    try:
+        signal.signal(sigterm, _handle_sigterm)
+    except (ValueError, OSError, RuntimeError):
+        return False
+    _SIGTERM_INSTALLED = True
+    return True
+
+
 atexit.register(_flush_interrupted)
 
 
@@ -440,9 +629,14 @@ def report_dir_for(run_id: str) -> Path:
 
 
 def _read_report_from_disk(run_id: str) -> Optional[dict[str, Any]]:
-    """从 eval/reports/<run_id>/ 读报告：JSON 主体 + markdown。
+    """从 eval/reports/<run_id>/ 读报告：JSON 主体 + markdown（+ run.json 的状态）。
 
     进程重启后内存里没有该 run_id，但磁盘报告仍在——这是「历史 run_id」路径。
+
+    ``run.json``（退出钩子写入）若存在，其 ``status`` 优先于从 summary.json 推导的
+    pass/fail：被中断的 run 的 summary 只有零计数，推导出来会是误导性的 ``pass``；
+    timeout / error / interrupted 同理。run.json 不存在 → 退回按 summary 推导
+    （CLI 直接跑的剧本目录就是这种情况）。
     """
     out_dir = report_dir_for(run_id)
     summary_path = out_dir / "summary.json"
@@ -460,9 +654,13 @@ def _read_report_from_disk(run_id: str) -> Optional[dict[str, Any]]:
         except OSError:
             markdown = ""
     results = summary.get("results", [])
-    return {
+    run_meta = _read_run_status(out_dir)
+    status = run_meta.get("status") if run_meta else None
+    if status not in TERMINAL_STATES:
+        status = _summary_status(summary)
+    payload: dict[str, Any] = {
         "run_id": run_id,
-        "status": _summary_status(summary),
+        "status": status,
         "summary": summary,
         "results": results,
         "markdown": markdown,
@@ -470,6 +668,21 @@ def _read_report_from_disk(run_id: str) -> Optional[dict[str, Any]]:
         "still_running": False,
         "source": "disk",
     }
+    if run_meta:
+        payload["run"] = run_meta
+    return payload
+
+
+def _read_run_status(out_dir: Path) -> Optional[dict[str, Any]]:
+    """读 run.json（退出钩子写的运行状态）；不存在 / 损坏返回 None。"""
+    path = out_dir / RUN_STATUS_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _summary_status(summary: dict[str, Any]) -> str:
@@ -695,4 +908,5 @@ __all__ = [
     "load_runner",
     "new_run_id",
     "resolve_timeout",
+    "timeout_message",
 ]

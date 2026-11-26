@@ -20,11 +20,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = Path(HERE).parent
@@ -34,6 +38,74 @@ import eval_tools  # noqa: E402
 
 # eval 剧本用的假后端是进程内 HTTP server，跑一个剧本大约在百毫秒量级。
 TERMINAL_WAIT_SECONDS = 30.0
+
+# 确定性超时测试用的预算：远大于线程调度抖动（毫秒级），远小于慢 stub 的睡眠。
+SLOW_STUB_SLEEP_SECONDS = 0.5
+TIMEOUT_TEST_BUDGET_SECONDS = 0.05
+
+
+class _StubRunner:
+    """替换 eval/runner.py 的 stub：``run_scenario`` 睡 ``sleep_seconds`` 再返回。
+
+    ``list_scenarios`` 必须返回剧本名，否则 handle_run 的未知名校验会先拒绝。
+    ``ScenarioResult`` 供 ``_as_scenario_result`` / ``write_reports`` 使用。
+    """
+
+    def __init__(self, sleep_seconds=0.0, status="pass"):
+        self.sleep_seconds = sleep_seconds
+        self.status = status
+        self.calls = 0
+        from dataclasses import dataclass, field
+
+        @dataclass
+        class ScenarioResult:
+            name: str
+            status: str
+            started_at: str = ""
+            duration_seconds: float = 0.0
+            metrics: dict = field(default_factory=dict)
+            assertions: list = field(default_factory=list)
+            notes: str = ""
+
+        self.ScenarioResult = ScenarioResult
+
+    def list_scenarios(self):
+        return [SimpleNamespace(name="stub_scenario", description="stub")]
+
+    def run_scenario(self, name, backend, out_dir):
+        self.calls += 1
+        if self.sleep_seconds:
+            time.sleep(self.sleep_seconds)
+        return self.ScenarioResult(name=name, status=self.status, duration_seconds=self.sleep_seconds)
+
+    def write_reports(self, results, out_dir):
+        # 与真实 runner 同构的落盘（summary.json / summary.md / <scenario>.json）
+        import dataclasses
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for r in results:
+            (out_dir / f"{r.name}.json").write_text(json.dumps(dataclasses.asdict(r)), encoding="utf-8")
+        summary = {
+            "scenario_count": len(results),
+            "pass_count": sum(1 for r in results if r.status == "pass"),
+            "fail_count": sum(1 for r in results if r.status == "fail"),
+            "results": [dataclasses.asdict(r) for r in results],
+        }
+        (out_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        (out_dir / "summary.md").write_text("# stub report\n", encoding="utf-8")
+        return summary
+
+
+class _StubBackendModule:
+    """替换 eval/backend.py 的 stub：``make_backend()`` 返回 null context manager。"""
+
+    class MissingCredentialsError(Exception):
+        pass
+
+    def make_backend(self, mode=None):
+        import contextlib
+
+        return contextlib.nullcontext()
 
 
 class EvalToolsTestCase(unittest.TestCase):
@@ -54,11 +126,23 @@ class EvalToolsTestCase(unittest.TestCase):
         # 每个用例用独立的注册表
         self._orig_registry = eval_tools.REGISTRY
         eval_tools.REGISTRY = eval_tools.RunRegistry()
+        # 退出落盘的幂等标记是模块级的：每个用例从「未 flush」开始
+        eval_tools.reset_exit_flush_for_tests()
+        self._orig_eval_modules = dict(eval_tools._EVAL_MODULES)
         self.addCleanup(self._restore)
+
+    def _use_stub_runner(self, sleep_seconds=0.0, status="pass"):
+        """把 eval/runner.py + eval/backend.py 换成 stub（跳过惰性加载真实模块）。"""
+        stub = _StubRunner(sleep_seconds=sleep_seconds, status=status)
+        eval_tools._EVAL_MODULES["runner"] = stub
+        eval_tools._EVAL_MODULES["backend"] = _StubBackendModule()
+        return stub
 
     def _restore(self):
         eval_tools.REPORTS_DIR = self._orig_reports_dir
         eval_tools.REGISTRY = self._orig_registry
+        eval_tools._EVAL_MODULES.clear()
+        eval_tools._EVAL_MODULES.update(self._orig_eval_modules)
         for key, value in self._saved_env.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -227,31 +311,115 @@ class StatusAndReportTests(EvalToolsTestCase):
 
 
 class TimeoutTests(EvalToolsTestCase):
-    """3.5：超时终态为 timeout。"""
+    """3.5：超时终态为 timeout——确定性，不依赖线程调度。
 
-    def test_timeout_parameter_produces_timeout_state(self):
-        resp = eval_tools.handle_run({"scenario": "alert_storm", "timeout": 0.001}, 40)
+    旧版用真实 ``alert_storm``（<1ms）配 ``timeout=0.001``：主控线程若在 worker 跑完
+    后才被调度，``worker.join(0.001)`` 立即返回，运行被判成 pass（~30% 复现）。
+    现在用 stub runner 的 ``time.sleep`` 把「慢」和「快」都固定下来，并单独回归
+    「主控晚调度」路径。
+    """
+
+    def test_slow_scenario_ends_in_timeout(self):
+        """慢 stub（0.5s）+ timeout=0.05 → 终态 timeout（join 真的等满）。"""
+        self._use_stub_runner(sleep_seconds=SLOW_STUB_SLEEP_SECONDS)
+        resp = eval_tools.handle_run({"scenario": "stub_scenario", "timeout": TIMEOUT_TEST_BUDGET_SECONDS}, 40)
+        self.assertNotIn("error", resp, resp)
+        run_id = resp["result"]["run_id"]
+        self.assertEqual(resp["result"]["timeout_seconds"], TIMEOUT_TEST_BUDGET_SECONDS)
+        status = self._wait_terminal(run_id)
+        self.assertEqual(status["status"], "timeout")
+        self.assertIn("exceeded timeout", status["error"])
+
+    def test_fast_scenario_within_budget_is_not_marked_timeout(self):
+        """快 stub（0s）+ timeout=0.05 → 终态 pass：主控不得误标 timeout。"""
+        self._use_stub_runner(sleep_seconds=0.0)
+        resp = eval_tools.handle_run({"scenario": "stub_scenario", "timeout": TIMEOUT_TEST_BUDGET_SECONDS}, 44)
         self.assertNotIn("error", resp, resp)
         run_id = resp["result"]["run_id"]
         status = self._wait_terminal(run_id)
-        self.assertEqual(status["status"], "timeout")
+        self.assertEqual(status["status"], "pass")
+        self.assertIsNone(status["error"])
+        self.assertEqual(status["completed"], ["stub_scenario"])
 
     def test_late_finishing_thread_does_not_overwrite_timeout(self):
-        """剧本线程晚结束也不能把 timeout 改写掉。"""
-        resp = eval_tools.handle_run({"scenario": "alert_storm", "timeout": 0.001}, 41)
-        run_id = resp["result"]["run_id"]
-        self._wait_terminal(run_id)
-        # 等剧本线程真正结束（fake 后端 + 落盘需要一点时间）
-        time.sleep(1.5)
+        """剧本线程晚结束也不能把 timeout 改写掉（终态不可变）。"""
+        self._use_stub_runner(sleep_seconds=SLOW_STUB_SLEEP_SECONDS)
+        run_id = eval_tools.handle_run(
+            {"scenario": "stub_scenario", "timeout": TIMEOUT_TEST_BUDGET_SECONDS}, 41,
+        )["result"]["run_id"]
+        self.assertEqual(self._wait_terminal(run_id)["status"], "timeout")
+        # 等 worker 真正跑完（它会调 finish(pass, enforce_deadline=True)）
+        time.sleep(SLOW_STUB_SLEEP_SECONDS + 0.3)
         status = eval_tools.handle_get_status({"run_id": run_id}, 42)["result"]
         self.assertEqual(status["status"], "timeout")
 
+    def test_late_scheduled_supervisor_marks_over_budget_run_as_timeout(self):
+        """回归：主控晚调度（worker 已死且已超预算）→ 仍判 timeout（规则 2）。
+
+        直接调用 ``_supervise`` 模拟「worker 跑了 0.3s、timeout=0.05、主控 0.5s 后才
+        上场」——旧实现这里会判 pass，因为 join 在已结束的线程上立即返回。
+        worker 没有自己落定终态（模拟剧本函数在返回前被卡住）。
+        """
+        record, _ = eval_tools.REGISTRY.create("stub_scenario", TIMEOUT_TEST_BUDGET_SECONDS)
+        worker = threading.Thread(target=lambda: time.sleep(0.3), daemon=True)
+        worker.start()
+        time.sleep(0.5)  # 主控「迟到」
+        eval_tools._supervise(record, worker)
+        snapshot = eval_tools.REGISTRY.snapshot(record.run_id)
+        self.assertEqual(snapshot["status"], "timeout")
+        self.assertIn("exceeded timeout", snapshot["error"])
+
+    def test_late_scheduled_supervisor_when_worker_finished_over_budget(self):
+        """回归：主控晚调度、worker 抢先落定 pass 但已超预算 → timeout。
+
+        worker 走 ``finish(pass, enforce_deadline=True)``：它在锁内看同一个 deadline，
+        超预算就自己写成 timeout，主控随后什么都不用做。
+        """
+        record, _ = eval_tools.REGISTRY.create("stub_scenario", TIMEOUT_TEST_BUDGET_SECONDS)
+        registry = eval_tools.REGISTRY
+
+        def _late_worker():
+            time.sleep(0.3)
+            registry.finish(record.run_id, "pass", enforce_deadline=True)
+
+        worker = threading.Thread(target=_late_worker, daemon=True)
+        worker.start()
+        time.sleep(0.5)  # 主控「迟到」
+        eval_tools._supervise(record, worker)
+        snapshot = registry.snapshot(record.run_id)
+        self.assertEqual(snapshot["status"], "timeout")
+
+    def test_worker_finishing_within_budget_is_never_marked_timeout(self):
+        """主控在场、worker 预算内完成：finish(pass) 原样生效（无误报 timeout）。"""
+        record, _ = eval_tools.REGISTRY.create("stub_scenario", 5.0)
+        registry = eval_tools.REGISTRY
+
+        def _fast_worker():
+            time.sleep(0.02)
+            registry.finish(record.run_id, "pass", enforce_deadline=True)
+
+        worker = threading.Thread(target=_fast_worker, daemon=True)
+        worker.start()
+        eval_tools._supervise(record, worker)
+        self.assertEqual(registry.snapshot(record.run_id)["status"], "pass")
+
+    def test_worker_dies_without_result_within_budget_is_error_not_timeout(self):
+        """worker 预算内退出却没落定结果 → 兜底 error（规则 3），不是 timeout。"""
+        record, _ = eval_tools.REGISTRY.create("stub_scenario", 5.0)
+        worker = threading.Thread(target=lambda: time.sleep(0.02), daemon=True)
+        worker.start()
+        eval_tools._supervise(record, worker)
+        snapshot = eval_tools.REGISTRY.snapshot(record.run_id)
+        self.assertEqual(snapshot["status"], "error")
+
     def test_default_timeout_from_env(self):
-        os.environ["OPSKEEPER_EVAL_TIMEOUT"] = "0.001"
-        self.assertEqual(eval_tools.default_timeout_seconds(), 0.001)
-        resp = eval_tools.handle_run({"scenario": "alert_storm"}, 43)
+        """OPSKEEPER_EVAL_TIMEOUT 生效：解析值 + 慢 stub 用它判 timeout（确定性）。"""
+        os.environ["OPSKEEPER_EVAL_TIMEOUT"] = str(TIMEOUT_TEST_BUDGET_SECONDS)
+        self.assertEqual(eval_tools.default_timeout_seconds(), TIMEOUT_TEST_BUDGET_SECONDS)
+        self._use_stub_runner(sleep_seconds=SLOW_STUB_SLEEP_SECONDS)
+        resp = eval_tools.handle_run({"scenario": "stub_scenario"}, 43)
         run_id = resp["result"]["run_id"]
-        self.assertEqual(resp["result"]["timeout_seconds"], 0.001)
+        self.assertEqual(resp["result"]["timeout_seconds"], TIMEOUT_TEST_BUDGET_SECONDS)
         status = self._wait_terminal(run_id)
         self.assertEqual(status["status"], "timeout")
 
@@ -282,6 +450,263 @@ class RealBackendCredentialTests(EvalToolsTestCase):
         resp = eval_tools.handle_run({"scenario": "alert_storm"}, 52)
         self.assertNotIn("error", resp, resp)
         self._wait_terminal(resp["result"]["run_id"])
+
+
+class InterruptedFlushTests(EvalToolsTestCase):
+    """3.7：server 退出 → 运行中的 eval 标记 interrupted 且落盘可读。
+
+    旧版 ``_flush_interrupted`` 只在 ``results`` 非空时调 ``write_reports``：单剧本
+    run 中途被打断时 results 为空，什么都没写（reviewer 复现 30/30 空目录）。
+    """
+
+    def test_exit_flush_writes_reports_and_run_json_for_mid_run(self):
+        """(i) 慢 stub 跑到一半触发退出落盘 → summary.json / summary.md / run.json。"""
+        self._use_stub_runner(sleep_seconds=SLOW_STUB_SLEEP_SECONDS)
+        resp = eval_tools.handle_run({"scenario": "stub_scenario", "timeout": 30}, 60)
+        run_id = resp["result"]["run_id"]
+        # 确认确实在跑
+        self.assertTrue(eval_tools.handle_get_report({"run_id": run_id}, 61)["result"]["still_running"])
+
+        interrupted = eval_tools.interrupt_all_for_exit()
+        self.assertEqual(interrupted, [run_id])
+
+        out_dir = Path(resp["result"]["report_dir"])
+        self.assertTrue((out_dir / "summary.json").is_file(), list(out_dir.iterdir()))
+        self.assertTrue((out_dir / "summary.md").is_file())
+        run_json_path = out_dir / "run.json"
+        self.assertTrue(run_json_path.is_file())
+        run_json = json.loads(run_json_path.read_text(encoding="utf-8"))
+        self.assertEqual(run_json["run_id"], run_id)
+        self.assertEqual(run_json["scenario"], "stub_scenario")
+        self.assertEqual(run_json["status"], "interrupted")
+        self.assertTrue(run_json["started_at"])
+        self.assertTrue(run_json["finished_at"])
+        # 零计数 summary 也要在
+        summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["scenario_count"], 0)
+        # 内存状态同步为 interrupted
+        self.assertEqual(eval_tools.handle_get_status({"run_id": run_id}, 62)["result"]["status"], "interrupted")
+        # 幂等：第二次不再标记
+        self.assertEqual(eval_tools.interrupt_all_for_exit(), [])
+
+    def test_exit_flush_includes_partial_results(self):
+        """已有部分结果时，增量报告里带上它们。"""
+        self._use_stub_runner(sleep_seconds=SLOW_STUB_SLEEP_SECONDS)
+        run_id = eval_tools.handle_run({"scenario": "stub_scenario", "timeout": 30}, 63)["result"]["run_id"]
+        record = eval_tools.REGISTRY.get(run_id)
+        eval_tools.REGISTRY.append_result(run_id, {"name": "done_earlier", "status": "pass"})
+        eval_tools.interrupt_all_for_exit()
+        out_dir = Path(record.out_dir)
+        self.assertTrue((out_dir / "done_earlier.json").is_file())
+        summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["scenario_count"], 1)
+        self.assertEqual(json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["status"], "interrupted")
+
+    def test_exit_flush_is_noop_without_active_runs(self):
+        self.assertEqual(eval_tools.interrupt_all_for_exit(), [])
+        self.assertEqual(list(Path(self._tmp).iterdir()), [])
+
+    def test_exit_flush_writes_run_json_even_if_runner_fails_to_load(self):
+        """run.json 的写入不依赖 eval/ 模块能否加载（它是重启后判断 interrupted 的唯一依据）。"""
+        record, _ = eval_tools.REGISTRY.create("stub_scenario", 30.0)
+        eval_tools.REGISTRY.mark_running(record.run_id)
+
+        def _boom():
+            raise ImportError("eval/ is broken")
+
+        self._orig_load_runner = eval_tools.load_runner
+        eval_tools.load_runner = _boom
+        self.addCleanup(setattr, eval_tools, "load_runner", self._orig_load_runner)
+        interrupted = eval_tools.interrupt_all_for_exit()
+        self.assertEqual(interrupted, [record.run_id])
+        run_json = json.loads((record.out_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(run_json["status"], "interrupted")
+
+    def test_get_report_after_restart_shows_interrupted_from_run_json(self):
+        """(ii) 重启后读盘：run.json 的 interrupted 覆盖 summary 推导出的 pass。"""
+        # 模拟退出钩子写出的目录：零计数 summary + run.json(interrupted)
+        run_id = "20260101-000000-deadbeef"
+        out_dir = Path(self._tmp) / run_id
+        out_dir.mkdir(parents=True)
+        (out_dir / "summary.json").write_text(json.dumps({
+            "scenario_count": 0, "pass_count": 0, "fail_count": 0, "results": [],
+        }), encoding="utf-8")
+        (out_dir / "summary.md").write_text("# report\n", encoding="utf-8")
+        (out_dir / "run.json").write_text(json.dumps({
+            "run_id": run_id, "scenario": "alert_storm", "status": "interrupted",
+            "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:00:07+00:00",
+        }), encoding="utf-8")
+
+        payload = eval_tools._read_report_from_disk(run_id)
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["status"], "interrupted")
+        self.assertFalse(payload["still_running"])
+        self.assertEqual(payload["source"], "disk")
+        self.assertEqual(payload["run"]["status"], "interrupted")
+
+        # 经 handle_get_report（内存无记录）也一致
+        resp = eval_tools.handle_get_report({"run_id": run_id}, 64)
+        self.assertNotIn("error", resp, resp)
+        self.assertEqual(resp["result"]["status"], "interrupted")
+        self.assertFalse(resp["result"]["still_running"])
+
+        # eval.get_status 重启后仍是 -32602（spec 不变）
+        self.assertEqual(eval_tools.handle_get_status({"run_id": run_id}, 65)["error"]["code"], -32602)
+
+    def test_get_report_without_run_json_falls_back_to_summary_status(self):
+        """没有 run.json（CLI 直跑的目录）→ 仍按 summary 推导 pass/fail。"""
+        run_id = "20260101-000000-cafebabe"
+        out_dir = Path(self._tmp) / run_id
+        out_dir.mkdir(parents=True)
+        (out_dir / "summary.json").write_text(json.dumps({
+            "scenario_count": 1, "pass_count": 0, "fail_count": 1,
+            "results": [{"name": "x", "status": "fail"}],
+        }), encoding="utf-8")
+        payload = eval_tools._read_report_from_disk(run_id)
+        self.assertEqual(payload["status"], "fail")
+        self.assertNotIn("run", payload)
+
+    def test_corrupt_run_json_is_ignored(self):
+        run_id = "20260101-000000-badbad00"
+        out_dir = Path(self._tmp) / run_id
+        out_dir.mkdir(parents=True)
+        (out_dir / "summary.json").write_text(json.dumps({
+            "scenario_count": 0, "pass_count": 0, "fail_count": 0, "results": [],
+        }), encoding="utf-8")
+        (out_dir / "run.json").write_text("{not json", encoding="utf-8")
+        payload = eval_tools._read_report_from_disk(run_id)
+        self.assertEqual(payload["status"], "pass")
+
+    def test_sigterm_handler_installed_lazily_on_first_run(self):
+        """(c) SIGTERM 处理器在第一次 eval.run 时安装（import 时不装）。"""
+        saved = eval_tools._SIGTERM_INSTALLED
+        eval_tools._SIGTERM_INSTALLED = False
+        self.addCleanup(setattr, eval_tools, "_SIGTERM_INSTALLED", saved)
+        self._use_stub_runner(sleep_seconds=0.0)
+        self.assertTrue(eval_tools.install_sigterm_handler())
+        if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+            self.assertIs(signal.getsignal(signal.SIGTERM), eval_tools._handle_sigterm)
+        # 再装一次是空操作
+        self.assertTrue(eval_tools.install_sigterm_handler())
+
+
+@unittest.skipUnless(hasattr(signal, "SIGTERM"), "SIGTERM not available on this platform")
+class SigtermSubprocessTests(unittest.TestCase):
+    """(iii) 端到端：stdio server 跑慢 eval 时收到 SIGTERM → run.json(interrupted)。
+
+    子进程用 ``python -c`` 先把慢 stub 塞进 ``eval_tools._EVAL_MODULES``，再调
+    ``server.main()``——不改 server.py / eval/，也不往仓库写临时文件。
+    ``sys.exit(0)`` 让 atexit 也跑一遍（幂等，第二次是空操作）。
+    """
+
+    # 子进程引导脚本：定义 stub → 注入 → 进 server 主循环
+    # r"""：子进程脚本里的 \n 必须原样传给 python -c，不能在这里被展开成真换行
+    _BOOT = r"""
+import contextlib, sys, time, types
+from dataclasses import dataclass, field
+import eval_tools
+from pathlib import Path
+eval_tools.REPORTS_DIR = Path(sys.argv[1])
+
+@dataclass
+class ScenarioResult:
+    name: str
+    status: str
+    started_at: str = ""
+    duration_seconds: float = 0.0
+    metrics: dict = field(default_factory=dict)
+    assertions: list = field(default_factory=list)
+    notes: str = ""
+
+class SlowRunner:
+    ScenarioResult = ScenarioResult
+    def list_scenarios(self):
+        return [types.SimpleNamespace(name="slow_scenario", description="slow")]
+    def run_scenario(self, name, backend, out_dir):
+        time.sleep(60)
+    def write_reports(self, results, out_dir):
+        import json
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "summary.json").write_text(json.dumps({"scenario_count": len(results)}))
+        (out_dir / "summary.md").write_text("# stub\n")
+
+class StubBackend:
+    MissingCredentialsError = type("MissingCredentialsError", (Exception,), {})
+    def make_backend(self, mode=None):
+        return contextlib.nullcontext()
+
+eval_tools._EVAL_MODULES["runner"] = SlowRunner()
+eval_tools._EVAL_MODULES["backend"] = StubBackend()
+import server
+sys.exit(server.main())
+"""
+
+    def test_sigterm_during_running_eval_writes_interrupted_run_json(self):
+        tmp = tempfile.mkdtemp(prefix="opskeeper-eval-sigterm-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {
+            **os.environ,
+            "OPSKEEPER_EVAL_BACKEND": "fake",
+            "OPSKEEPER_SKIP_HEALTH_CHECK": "1",
+            "PYTHONPATH": os.pathsep.join([HERE, str(PLUGIN_ROOT / "eval"), str(PLUGIN_ROOT)]),
+        }
+        env.pop("OPSKEEPER_GATEWAY_KEY", None)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", self._BOOT, tmp],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, cwd=str(PLUGIN_ROOT), text=True,
+        )
+        try:
+            self._rpc(proc, 1, "initialize", {})
+            reply = self._rpc(proc, 2, "tools/call", {
+                "name": "eval.run", "arguments": {"scenario": "slow_scenario", "timeout": 600},
+            })
+            self.assertNotIn("error", reply, reply)
+            run_id = reply["result"]["run_id"]
+            time.sleep(0.5)  # 让 worker 进入 sleep(60)
+            self.assertIsNone(proc.poll(), "server should still be running")
+
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                self.fail(f"server did not exit on SIGTERM; stderr={proc.stderr.read()}")
+            stderr = proc.stderr.read()
+            self.assertEqual(proc.returncode, 0, stderr)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+        out_dir = Path(tmp) / run_id
+        run_json_path = out_dir / "run.json"
+        self.assertTrue(run_json_path.is_file(), f"missing {run_json_path}; dir={list(out_dir.iterdir())}")
+        run_json = json.loads(run_json_path.read_text(encoding="utf-8"))
+        self.assertEqual(run_json["run_id"], run_id)
+        self.assertEqual(run_json["status"], "interrupted")
+        self.assertEqual(run_json["scenario"], "slow_scenario")
+        self.assertTrue((out_dir / "summary.json").is_file())
+        self.assertTrue((out_dir / "summary.md").is_file())
+
+    @staticmethod
+    def _rpc(proc, req_id, method, params):
+        """发一条 JSON-RPC 并读回同 id 的响应（跳过 notify / 其它 id）。"""
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": req_id, "method": method, "params": params,
+        }) + "\n")
+        proc.stdin.flush()
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            line = proc.stdout.readline()
+            if not line:
+                raise AssertionError(f"server exited early; stderr={proc.stderr.read()}")
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if msg.get("id") == req_id:
+                return msg
+        raise AssertionError(f"no response for id={req_id} within 30s")
 
 
 class RegistryUnitTests(unittest.TestCase):
