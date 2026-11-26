@@ -13,10 +13,10 @@
 
 ## 2. EvalBackend 抽象（fake / real 双模式）
 
-- [ ] 2.1 定义 `EvalBackend` 协议：覆盖剧本实际用到的最小接口（MCP 工具调用 + 必要 REST 调用），位于 `eval/` 下独立模块
-- [ ] 2.2 实现 `FakeEvalBackend`：包装现有 `FakeOpskeeperBackend` HTTP 假后端，改为每次运行创建独立实例（消除类级共享状态），行为与原 runner 内嵌用法一致
-- [ ] 2.3 实现 `RealEvalBackend`：经 `OPSKEEPER_BACKEND_URL` + `/v1/mcp` JSON-RPC 调用真实后端，复用 `mcp/auth.py` 的 `sign_request`/`get_gateway_key`；凭据缺失时在启动运行前返回明确错误
-- [ ] 2.4 接入 `OPSKEEPER_EVAL_BACKEND` 环境变量选择 `fake`（默认）/ `real`，并让 `run_scenario` 按 backend 类型路由
+- [x] 2.1 定义 `EvalBackend` 协议：覆盖剧本实际用到的最小接口（MCP 工具调用 + 必要 REST 调用），位于 `eval/` 下独立模块
+- [x] 2.2 实现 `FakeEvalBackend`：包装现有 `FakeOpskeeperBackend` HTTP 假后端，改为每次运行创建独立实例（消除类级共享状态），行为与原 runner 内嵌用法一致
+- [x] 2.3 实现 `RealEvalBackend`：经 `OPSKEEPER_BACKEND_URL` + `/v1/mcp` JSON-RPC 调用真实后端，复用 `mcp/auth.py` 的 `sign_request`/`get_gateway_key`；凭据缺失时在启动运行前返回明确错误
+- [x] 2.4 接入 `OPSKEEPER_EVAL_BACKEND` 环境变量选择 `fake`（默认）/ `real`，并让 `run_scenario` 按 backend 类型路由
 
 ## 3. MCP server 集成（eval 路由 + 4 个工具）
 
