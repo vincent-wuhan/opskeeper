@@ -40,7 +40,7 @@
 - [x] 5.1 更新 `mcp/test_alignment.py`：工具目录一致性期望纳入 4 个 eval 工具，路由断言保持 eval 与 native/透传三类划分一致
 - [x] 5.2 新增 eval 工具端到端测试：经 stdio JSON-RPC 往返（initialize → tools/list → eval.list_scenarios → eval.run → 轮询 eval.get_status → eval.get_report），覆盖未知剧本名、未知 run_id、超时路径
 - [x] 5.3 同步 `plugin.yaml` 版本号与描述、`mcp/README.md` 工具表、`eval/` 使用文档（外部 AI 客户端接入示例：Claude Code / Codex stdio MCP 配置片段）
-- [ ] 5.4 全量验证：`python3 -m pytest plugins/opskeeper-teamharness`、`python3 eval/runner.py --all`、`openspec validate mcp-eval-tools` 全部通过
+- [x] 5.4 全量验证：`python3 -m pytest plugins/opskeeper-teamharness`、`python3 eval/runner.py --all`、`openspec validate mcp-eval-tools` 全部通过
 
 ## 6. 验收对照（spec scenario 覆盖检查）
 

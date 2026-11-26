@@ -260,6 +260,10 @@ mcp:
         - hitl.decide
         - incident.record
         - incident.timeline
+        - eval.list_scenarios
+        - eval.run
+        - eval.get_status
+        - eval.get_report
 
 adapters:
   - id: qwenpaw

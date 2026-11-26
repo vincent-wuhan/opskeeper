@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
@@ -211,6 +212,41 @@ class ToolCatalogConsistencyTests(unittest.TestCase):
                 schema.get("type"), "object",
                 f"tool {t['name']!r} inputSchema.type != object",
             )
+
+
+class PluginManifestAlignmentTests(unittest.TestCase):
+    """plugin.yaml 的 mcp.servers[0].tools 白名单与 tools.py 目录保持一致（评审建议）。"""
+
+    def _manifest_tools(self) -> list:
+        plugin_yaml = Path(__file__).resolve().parent.parent / "plugin.yaml"
+        text = plugin_yaml.read_text(encoding="utf-8")
+        # 不引 PyYAML 依赖：定位 mcp.servers 下的 tools 列表块后逐行提取 "- name"
+        in_tools = False
+        names: list = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped == "tools:":
+                in_tools = True
+                continue
+            if in_tools:
+                if stripped.startswith("- "):
+                    names.append(stripped[2:].strip())
+                elif stripped and not stripped.startswith("#"):
+                    break  # 列表块结束
+        self.assertTrue(names, "未能从 plugin.yaml 解析出 tools 白名单")
+        return names
+
+    def test_manifest_tools_are_in_catalog(self):
+        """plugin.yaml tools 白名单中的每个工具必须存在于 tools.py 目录（防止清单漂移）。"""
+        catalog = {t["name"] for t in get_tools()}
+        manifest = self._manifest_tools()
+        self.assertTrue(set(manifest) <= catalog, f"plugin.yaml 白名单中的工具不在 tools.py 目录：{sorted(set(manifest) - catalog)}")
+
+    def test_manifest_lists_all_eval_tools(self):
+        """4 个 eval.* 工具必须出现在 plugin.yaml 白名单（外部 AI 驱动测试入口）。"""
+        manifest = set(self._manifest_tools())
+        for name in PLUGIN_LOCAL_EVAL:
+            self.assertIn(name, manifest, f"plugin.yaml tools 白名单缺少 {name}")
 
 
 class FakeBackend(BaseHTTPRequestHandler):
