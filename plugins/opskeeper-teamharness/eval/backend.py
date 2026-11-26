@@ -6,8 +6,8 @@
   - ``FakeEvalBackend``：进程内起一个 HTTP fake（``FakeOpskeeperBackend``），
     状态挂在**每个实例**上（不是类属性）——两次运行 / 两个并发 run 互不串台。
     用完必须 ``close()``（或 ``with``），否则 serve_forever 线程会泄漏。
-  - ``RealEvalBackend``：对 ``OPSKEEPER_BACKEND_URL`` + ``/v1/mcp`` 发已签名的
-    JSON-RPC ``tools/call``，签名 / Bearer / 租户头全部复用 ``mcp/auth.py``。
+  - ``RealEvalBackend``：对 ``OPSKEEPER_BACKEND_URL`` + ``MCP_RPC_PATH``（``/api/v1/mcp``）
+    发已签名的 JSON-RPC ``tools/call``，签名 / Bearer / 租户头全部复用 ``mcp/auth.py``。
     缺 ``OPSKEEPER_GATEWAY_KEY`` 时在**构造期**就抛 ``MissingCredentialsError``，
     即「运行开始前」失败，不会发出任何 HTTP。
 
@@ -19,7 +19,9 @@
       with make_backend("real") as backend:      # 缺 key 直接抛 MissingCredentialsError
           ...
 
-本模块不做重试策略以外的任何「客户端」功能；接口只覆盖 eval 真正用到的面。
+本模块刻意只做一件「客户端」事：发已签名的 JSON-RPC ``tools/call``（含与
+``mcp/server.py`` 同语义的重试策略）。不提供 tools/list、notifications、订阅等
+任何 eval 用不到的能力；接口只覆盖 eval 真正用到的面。
 """
 from __future__ import annotations
 
@@ -42,6 +44,8 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = HERE.parent
 MCP_DIR = PLUGIN_ROOT / "mcp"
+# 参考客户端（与 eval 共用 mcp/auth.py 的签名逻辑）；仅供测试做「路径不漂移」的一致性检查。
+MCP_SERVER_PY = MCP_DIR / "server.py"
 
 log = logging.getLogger("opskeeper-eval")
 
@@ -85,6 +89,16 @@ GATEWAY_KEY_ENV = auth.GATEWAY_KEY_ENV
 get_backend_url = auth.get_backend_url
 get_tenant_id = auth.get_tenant_id
 sign_request = auth.sign_request
+
+
+# ── JSON-RPC 挂载路径 ────────────────────────────────────────────────────────
+# opskeeper 服务端真实挂载点：cmd/opskeeper/main.go `mux.Route("/api", …)` →
+# `api.Group(agentteamsRouter)` → `mcpHandler.RegisterJSONRPC(agentteamsRouter)` →
+# core/manager/server/mcp/http.go `r.Post("/v1/mcp", …)`，合成即 /api/v1/mcp。
+# 生产 stdio 客户端 mcp/server.py（`get_backend_url() + "/api/v1/mcp"`）是本路径的
+# 参照：两处必须一致，否则 real 模式对真实后端 404。测试
+# test_backend.py::McpRpcPathTest 会同时锁定本常量与 server.py 的字面量。
+MCP_RPC_PATH = "/api/v1/mcp"
 
 
 class BackendCallError(RuntimeError):
@@ -195,7 +209,7 @@ class FakeOpskeeperBackend(BaseHTTPRequestHandler):
     def do_POST(self):
         p = urlparse(self.path)
         body = self._read_body()
-        if p.path == "/v1/mcp":
+        if p.path == MCP_RPC_PATH:
             self._handle_mcp(body)
             return
         if p.path == "/v1/hitl/decide":
@@ -301,7 +315,7 @@ class _HttpClientMixin:
     """两个实现共用的「发 JSON-RPC tools/call」：只差 URL / 请求头 / 超时 / 重试策略。"""
 
     _request_counter: int
-    _rpc_path: str = "/v1/mcp"
+    _rpc_path: str = MCP_RPC_PATH  # fake 与 real 共用：fake 也必须挂在同一个路径上
     _rpc_timeout_seconds: float = 30.0
     _rpc_max_retries: int = 0
 
@@ -388,7 +402,7 @@ class FakeEvalBackend(_HttpClientMixin):
                 self._thread.join(timeout=self.SHUTDOWN_JOIN_SECONDS)
 
 
-# ── Real：真实 opskeeper /v1/mcp ───────────────────────────────────────────
+# ── Real：真实 opskeeper /api/v1/mcp ──────────────────────────────────────
 class RealEvalBackend(_HttpClientMixin):
     """对真实 opskeeper 发已签名的 ``tools/call``。URL / 租户 / key 全部取自环境，不落盘。
 
@@ -422,6 +436,7 @@ __all__ = [
     "BACKEND_MODES",
     "BACKEND_MODE_ENV",
     "DEFAULT_BACKEND_MODE",
+    "MCP_RPC_PATH",
     "BackendCallError",
     "EvalBackend",
     "FakeBackendState",

@@ -59,14 +59,20 @@ def _no_gateway_key() -> _Env:
 
 
 class RecordingServer:
-    """进程内记录型 backend：把收到的请求存进 list，按预设返回 JSON-RPC 响应。"""
+    """进程内记录型 backend：把收到的请求存进 list，按预设返回 JSON-RPC 响应。
 
-    def __init__(self, result=None, status=200, error=None, raw_body=None):
+    只在 ``backend.MCP_RPC_PATH`` 上提供 JSON-RPC；其它路径**先记录再回 404**——
+    与真实 opskeeper 的 mux 一致（挂载点之外的路径就是 404），这样客户端打错路径时
+    测试会在 HTTP 层就失败，而不是被一个「来者不拒」的假服务放过去。
+    """
+
+    def __init__(self, result=None, status=200, error=None, raw_body=None, path=None):
         self.requests: list[dict] = []
         self.result = result if result is not None else {"ok": True}
         self.status = status
         self.error = error
         self.raw_body = raw_body
+        self.path = path  # None → 只在 backend.MCP_RPC_PATH 上服务；其它路径 404
         handler = self._make_handler()
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -88,6 +94,12 @@ class RecordingServer:
                     "headers": {k: v for k, v in self.headers.items()},
                     "body": body,
                 })
+                # 有效挂载路径：未显式指定时就是 backend.MCP_RPC_PATH；其它路径一律 404
+                expected = backend.MCP_RPC_PATH if outer.path is None else outer.path
+                if self.path != expected:
+                    payload = json.dumps({"error": "not found", "path": self.path}).encode("utf-8")
+                    self._respond(404, payload)
+                    return
                 if outer.raw_body is not None:
                     payload = outer.raw_body
                 else:
@@ -97,7 +109,10 @@ class RecordingServer:
                     else:
                         resp["result"] = outer.result
                     payload = json.dumps(resp).encode("utf-8")
-                self.send_response(outer.status)
+                self._respond(outer.status, payload)
+
+            def _respond(self, status, payload):
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -200,9 +215,41 @@ class RealBackendCredentialTest(unittest.TestCase):
             sys.path.remove(mcp_dir)
 
 
+class McpRpcPathTest(unittest.TestCase):
+    """锁定 JSON-RPC 挂载路径：常量本身 + 与生产 stdio 客户端 mcp/server.py 的一致性。
+
+    背景：服务端真实挂载点是 /api/v1/mcp（cmd/opskeeper/main.go mux.Route("/api") →
+    api.Group → mcpHandler.RegisterJSONRPC → core/manager/server/mcp/http.go
+    r.Post("/v1/mcp")），而 mcp/server.py 用 `get_backend_url() + "/api/v1/mcp"`。
+    backend.py 曾误写成 /v1/mcp，real 模式对真实后端会 404。
+    """
+
+    def test_module_constant_is_the_server_mount_path(self):
+        self.assertEqual(backend.MCP_RPC_PATH, "/api/v1/mcp")
+        self.assertIn("MCP_RPC_PATH", backend.__all__)
+
+    def test_fake_and_real_backends_share_the_same_rpc_path(self):
+        # 两个实现共用 mixin 的 _rpc_path；fake handler 也必须挂在同一路径，否则 fake 模式会 404
+        self.assertEqual(backend.FakeEvalBackend._rpc_path, backend.MCP_RPC_PATH)
+        self.assertEqual(backend.RealEvalBackend._rpc_path, backend.MCP_RPC_PATH)
+        # 端到端：fake 实例经 HTTP 打 MCP_RPC_PATH 必须成功（不是 404）
+        with backend.make_backend("fake") as b:
+            self.assertEqual(b.call_tool("knowledge.query", {"q": "x"})["hits"][0]["score"], 0.95)
+
+    def test_matches_production_stdio_client_mcp_server_py(self):
+        # 只读源码做一致性检查（不 import mcp/server.py：它有模块级副作用）。
+        # 锁定的是 server.py 里实际的 URL 拼接表达式，而不只是字符串出现过。
+        src = backend.MCP_SERVER_PY.read_text(encoding="utf-8")
+        needle = '+ "%s"' % backend.MCP_RPC_PATH
+        self.assertTrue(needle in src,
+                        f"mcp/server.py 未按 {needle!r} 拼接 URL（backend.MCP_RPC_PATH={backend.MCP_RPC_PATH!r}）；"
+                        "两者必须指向同一个挂载路径")
+        self.assertTrue('+ "/v1/mcp"' not in src, "mcp/server.py 不应再拼裸 /v1/mcp")
+
+
 class RealBackendCallTest(unittest.TestCase):
     def test_real_call_tool_sends_signed_jsonrpc(self):
-        # spec「real 模式调用后端」：已签名的 /v1/mcp 请求到达 opskeeper
+        # spec「real 模式调用后端」：已签名的 /api/v1/mcp 请求到达 opskeeper
         server = RecordingServer(result={"pass": True, "delta": {"rps": 1}})
         try:
             with _Env(**{
@@ -219,7 +266,9 @@ class RealBackendCallTest(unittest.TestCase):
             self.assertEqual(result, {"pass": True, "delta": {"rps": 1}})
             self.assertEqual(len(server.requests), 1)
             req = server.requests[0]
-            self.assertEqual((req["method"], req["path"]), ("POST", "/v1/mcp"))
+            # RecordingServer 对其它路径回 404，所以这里既验路径、也验「没打错路径」
+            self.assertEqual((req["method"], req["path"]), ("POST", "/api/v1/mcp"))
+            self.assertEqual(req["path"], backend.MCP_RPC_PATH)
             h = {k.lower(): v for k, v in req["headers"].items()}
             self.assertEqual(h["authorization"], f"Bearer {TEST_KEY}")
             self.assertEqual(h["x-opskeeper-tenant"], "tenant-xyz")
@@ -238,6 +287,25 @@ class RealBackendCallTest(unittest.TestCase):
             ).hexdigest()
             self.assertEqual(h["x-opskeeper-signature"], expected)
             self.assertEqual(h["x-opskeeper-body-sha256"], hashlib.sha256(req["body"]).hexdigest())
+        finally:
+            server.close()
+
+    def test_real_call_to_wrong_path_is_404_not_silently_accepted(self):
+        # 回归：RecordingServer 不再对任意路径放行；把 _rpc_path 改错必须立刻在 HTTP 层暴露
+        server = RecordingServer(result={"ok": True})
+        try:
+            with _Env(**{GATEWAY_KEY_ENV: TEST_KEY, "OPSKEEPER_BACKEND_URL": server.url,
+                         "OPSKEEPER_MAX_RETRIES": "0"}):
+                b = backend.RealEvalBackend()
+                original = b._rpc_path
+                b._rpc_path = "/v1/mcp"  # 历史错误值
+                try:
+                    with self.assertRaises(backend.BackendCallError) as ctx:
+                        b.call_tool("state.get", {"task_id": "t"})
+                finally:
+                    b._rpc_path = original
+                self.assertIn("HTTP 404", str(ctx.exception))
+                self.assertEqual(server.requests[0]["path"], "/v1/mcp")
         finally:
             server.close()
 
