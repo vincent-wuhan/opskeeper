@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import runner  # noqa: E402
+import backend  # noqa: E402
 
 
 def _serve_forever_threads() -> list[threading.Thread]:
@@ -33,7 +34,7 @@ def _serve_forever_threads() -> list[threading.Thread]:
 class RunnerImportTest(unittest.TestCase):
     def test_import_has_no_side_effects(self):
         # 重新执行模块顶层代码（等价于「导入」），对比前后存活线程数：
-        # 若回归成在 import 时调用 start_fake_backend()，会多出一个 daemon 线程。
+        # 若回归成在 import 时调用 make_backend()/FakeEvalBackend()，会多出一个 daemon 线程。
         # 这是主断言，不依赖线程的私有属性；下面的 serve_forever 检查仅作补充。
         importlib.reload(runner)
         before = threading.active_count()
@@ -87,11 +88,19 @@ class RunScenarioTest(unittest.TestCase):
         # 必须是 ValueError（参数非法 → MCP 映射 -32602），而不是 KeyError：
         # 若上层捕获 KeyError，会把剧本体内的字典缺键 bug 误报成参数错误。
         with self.assertRaises(ValueError) as ctx:
-            runner.run_scenario("nope", runner.ScenarioBackend("http://x"), None)
+            # backend 用不到：未知剧本名在触碰 backend 之前就抛 ValueError（所以传个占位对象）
+            runner.run_scenario("nope", object(), None)  # type: ignore[arg-type]
         msg = str(ctx.exception)
         self.assertIn("nope", msg)
         for name in runner.SCENARIOS:
             self.assertIn(name, msg, f"错误信息应列出可用剧本 {name}")
+
+    def test_scenario_backend_slot_is_eval_backend_not_a_placeholder(self):
+        # 评审要求：EvalBackend 落地后 ScenarioBackend 直接删除、不做别名——参数位只有一种类型
+        self.assertFalse(hasattr(runner, "ScenarioBackend"))
+        self.assertIs(runner.EvalBackend, backend.EvalBackend)
+        for fn in runner.SCENARIOS.values():
+            self.assertEqual(fn.__annotations__["backend"], "EvalBackend")
 
 
 class WriteReportsTest(unittest.TestCase):

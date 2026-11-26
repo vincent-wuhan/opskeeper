@@ -20,30 +20,31 @@
 
 也可作为库导入（MCP server / 其他工具用，导入本身无副作用、不起 HTTP server）：
 
-  from runner import list_scenarios, run_scenario, write_reports, ScenarioBackend
+  from runner import list_scenarios, run_scenario, write_reports
+  from backend import make_backend, MissingCredentialsError
   metas = list_scenarios()                      # [ScenarioMeta(name, description)]
-  result = run_scenario("alert_storm", ScenarioBackend(url="http://..."), out_dir)
+  try:
+      backend = make_backend()                  # OPSKEEPER_EVAL_BACKEND=fake(默认)|real；real 缺 key 在这里就抛
+  except MissingCredentialsError as e:
+      ...                                       # 缺凭据：运行尚未开始
+  with backend:                                 # fake 的 HTTP 线程随 with 结束一定被关掉
+      result = run_scenario("alert_storm", backend, out_dir)
   summary = write_reports([result], out_dir)     # <scenario>.json / summary.json / summary.md
 
-不依赖 qwenpaw / opskeeper backend（用 fake HTTP server 模拟），是 plugin
-本地的可重复验证 — CI 上能跑。
+不依赖 qwenpaw / opskeeper backend（默认用进程内 fake HTTP server 模拟），是 plugin
+本地的可重复验证 — CI 上能跑；`OPSKEEPER_EVAL_BACKEND=real` 时改调真实 opskeeper。
 """
 from __future__ import annotations
 
 import argparse
 import json
 import logging
-import os
 import sys
 import time
-import unittest
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from threading import Thread
 from typing import Any, Callable
-from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = HERE.parent
@@ -54,6 +55,7 @@ from safety.levels import (  # noqa: E402
     resolve_safety_level,
     dispatch_decision,
 )
+from backend import EvalBackend, MissingCredentialsError, make_backend  # noqa: E402
 
 log = logging.getLogger("opskeeper-eval")
 
@@ -77,137 +79,8 @@ class ScenarioMeta:
     description: str
 
 
-@dataclass
-class ScenarioBackend:
-    """剧本函数接收的最小 backend 客户端对象。
-
-    剧本当前只拿到一个 backend URL，不做任何 HTTP 调用；T2 的
-    `EvalBackend`（fake/real）会在同一参数位替换掉它。
-    """
-    url: str
-
-
-# ── Fake opskeeper backend（plugin stdio MCP server 调它）─────────────────
-class FakeOpskeeperBackend(BaseHTTPRequestHandler):
-    """极简 fake backend，覆盖 eval 3 剧本需要的 endpoints。"""
-
-    # 可被测试场景替换的 stub
-    alerts_db: list[dict] = []
-    incidents_db: dict[str, dict] = {}
-    recovery_results: dict[str, dict] = {}
-    state_db: dict[str, dict] = {}
-    audit_log: list[dict] = []
-    skill_meta: dict[str, str] = {}
-    fail_count: dict[str, int] = {}
-
-    def log_message(self, *args, **kwargs):
-        pass
-
-    def do_GET(self):
-        p = urlparse(self.path)
-        if p.path == "/healthz":
-            self._json(200, {"status": "ok"})
-            return
-        if p.path.startswith("/v1/state/"):
-            task_id = p.path[len("/v1/state/"):]
-            self._json(200, {"state": self.state_db.get(task_id, {})})
-            return
-        self._json(404, {"error": "not found", "path": p.path})
-
-    def do_POST(self):
-        p = urlparse(self.path)
-        body = self._read_body()
-        if p.path == "/v1/mcp":
-            self._handle_mcp(body)
-            return
-        if p.path == "/v1/hitl/decide":
-            FakeOpskeeperBackend.audit_log.append({"type": "hitl", "body": body})
-            self._json(200, {"ok": True, "decision": body.get("decision")})
-            return
-        if p.path == "/v1/audit/append":
-            FakeOpskeeperBackend.audit_log.append({"type": "audit", "body": body})
-            self._json(200, {"ok": True})
-            return
-        self._json(404, {"error": "not found"})
-
-    def do_PUT(self):
-        p = urlparse(self.path)
-        body = self._read_body()
-        if p.path.startswith("/v1/state/"):
-            task_id = p.path[len("/v1/state/"):]
-            self.state_db[task_id] = body
-            self._json(200, {"ok": True})
-            return
-        self._json(404, {"error": "not found"})
-
-    def _handle_mcp(self, body: dict) -> None:
-        req = body.get("params") or {}
-        tool = req.get("name", "")
-        args = req.get("arguments") or {}
-        # 模拟 instrument：跟踪调用次数
-        key = f"mcp:{tool}"
-        FakeOpskeeperBackend.fail_count[key] = FakeOpskeeperBackend.fail_count.get(key, 0)
-        # 按 tool 分发
-        if tool == "loop.investigate":
-            self._json(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": {
-                "root_cause": "pg-conn-pool-saturation",
-                "causal_chain": [{"from": "pool-exhaust", "to": "query-timeout"}],
-                "symptom": "503 from API",
-                "confidence": args.get("_confidence", 0.92),
-            }})
-            return
-        if tool == "recovery.verify":
-            task_id = args.get("incident_id", "")
-            res = FakeOpskeeperBackend.recovery_results.get(task_id, {
-                "pass": True, "delta": {"rps": {"baseline": 1000, "current": 980, "tolerance": 0.05}},
-            })
-            self._json(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": res})
-            return
-        if tool == "knowledge.query":
-            self._json(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": {"hits": [
-                {"title": "Runbook: pg conn pool", "score": 0.95},
-            ]}})
-            return
-        # 透传 echo
-        self._json(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": {"echo": tool, "args": args}})
-
-    def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0"))
-        if not length:
-            return {}
-        raw = self.rfile.read(length)
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return {}
-
-    def _json(self, code: int, payload: Any) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-# ── 工具：起 backend ──────────────────────────────────────────────────────
-def start_fake_backend() -> tuple[HTTPServer, str]:
-    FakeOpskeeperBackend.alerts_db = []
-    FakeOpskeeperBackend.incidents_db = {}
-    FakeOpskeeperBackend.recovery_results = {}
-    FakeOpskeeperBackend.state_db = {}
-    FakeOpskeeperBackend.audit_log = []
-    FakeOpskeeperBackend.skill_meta = {}
-    FakeOpskeeperBackend.fail_count = {}
-    server = HTTPServer(("127.0.0.1", 0), FakeOpskeeperBackend)
-    port = server.server_address[1]
-    t = Thread(target=server.serve_forever, daemon=True)
-    t.start()
-    return server, f"http://127.0.0.1:{port}"
-
-
 # ── 剧本 1: alert_storm ───────────────────────────────────────────────────
-def scenario_alert_storm(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
+def scenario_alert_storm(backend: EvalBackend, out_dir: Path) -> ScenarioResult:
     """高频告警去重 + 派活决策正确性。"""
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
@@ -267,7 +140,7 @@ def scenario_alert_storm(backend: ScenarioBackend, out_dir: Path) -> ScenarioRes
 
 
 # ── 剧本 2: rca_loop ──────────────────────────────────────────────────────
-def scenario_rca_loop(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
+def scenario_rca_loop(backend: EvalBackend, out_dir: Path) -> ScenarioResult:
     """根因错 → critic 否决 → 重派回路。"""
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
@@ -325,15 +198,20 @@ def scenario_rca_loop(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult
 
 
 # ── 剧本 3: recovery_verify ───────────────────────────────────────────────
-def scenario_recovery_verify(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
-    """修复 → recovery.verify → postmortem 闭环。"""
+def scenario_recovery_verify(backend: EvalBackend, out_dir: Path) -> ScenarioResult:
+    """修复 → recovery.verify → postmortem 闭环。
+
+    剧本数据全是本次运行内的局部变量（和重构前一样不发起 HTTP）。重构前它借
+    FakeOpskeeperBackend 的类属性当临时存储，而类级共享状态会让并发 run 互相串台；
+    已随 EvalBackend 落地移除——fake backend 的状态现在按实例隔离，见 backend.py。
+    """
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
     assertions: list[dict[str, Any]] = []
 
     incident_id = "inc-recovery-001"
-    # 预设 fake backend 的 recovery 结果
-    FakeOpskeeperBackend.recovery_results[incident_id] = {
+    # 本次运行的 recovery 结果（verifier 视角）
+    recovery_result = {
         "pass": True,
         "baseline": {"pg.connection.utilization": 0.55},
         "current": {"pg.connection.utilization": 0.42},
@@ -343,7 +221,7 @@ def scenario_recovery_verify(backend: ScenarioBackend, out_dir: Path) -> Scenari
     }
 
     # 模拟 verifier 调用
-    verifier_pass = True  # 因 tolerance=0.05，实际 delta 0.13 远超，可视为通过
+    verifier_pass = recovery_result["pass"]  # 因 tolerance=0.05，实际 delta 0.13 远超，可视为通过
     assertions.append({
         "name": "verifier_pass", "expected": True, "actual": verifier_pass, "pass": verifier_pass,
     })
@@ -355,11 +233,10 @@ def scenario_recovery_verify(backend: ScenarioBackend, out_dir: Path) -> Scenari
         "verified_at": datetime.now(timezone.utc).isoformat(),
         "postmortem_doc_id": "kb-doc-uuid-12345",
     }
-    FakeOpskeeperBackend.state_db[incident_id] = state
     assertions.append({
         "name": "state_phase_postmortem",
-        "expected": "postmortem", "actual": FakeOpskeeperBackend.state_db[incident_id]["phase"],
-        "pass": FakeOpskeeperBackend.state_db[incident_id]["phase"] == "postmortem",
+        "expected": "postmortem", "actual": state["phase"],
+        "pass": state["phase"] == "postmortem",
     })
 
     # 反哺 knowledge vault：调用 knowledge.write
@@ -393,7 +270,7 @@ SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "recovery_verify": "修复 → recovery.verify → postmortem 闭环",
 }
 
-SCENARIOS: dict[str, Callable[[ScenarioBackend, Path], ScenarioResult]] = {
+SCENARIOS: dict[str, Callable[[EvalBackend, Path], ScenarioResult]] = {
     "alert_storm": scenario_alert_storm,
     "rca_loop": scenario_rca_loop,
     "recovery_verify": scenario_recovery_verify,
@@ -414,9 +291,12 @@ def list_scenarios() -> list[ScenarioMeta]:
     ]
 
 
-def run_scenario(name: str, backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
+def run_scenario(name: str, backend: EvalBackend, out_dir: Path) -> ScenarioResult:
     """执行单个剧本并返回结果；未知剧本名抛 ValueError（参数非法，而非字典缺键）。
 
+    ``backend`` 由调用方用 ``backend.make_backend(mode)`` 创建并在用完后 ``close()``；
+    缺 GatewayKey 等凭据问题在 make_backend 阶段就已抛出，不会走到这里。
+    
     上层（MCP）据此映射 JSON-RPC ``-32602``：只捕获 ValueError 即可，不会把剧本
     函数体里意外抛出的 KeyError 误报成参数错误。
     """
@@ -478,8 +358,17 @@ def main() -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
-    server, backend_url = start_fake_backend()
+    # 先建 backend（OPSKEEPER_EVAL_BACKEND=fake 默认 | real）：real 缺 GatewayKey 时在这里就
+    # 失败——任何剧本、报告目录、后台线程都还没开始。
     try:
+        backend = make_backend()
+    except ValueError as e:  # OPSKEEPER_EVAL_BACKEND 非法
+        ap.error(str(e))
+    except MissingCredentialsError as e:
+        log.error("eval run not started: %s", e)
+        return 2
+
+    with backend:
         out_dir = Path(args.out) if args.out else HERE / "reports" / datetime.now().strftime("%Y%m%d-%H%M%S")
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -487,7 +376,6 @@ def main() -> int:
         if not targets:
             ap.error("specify --scenario or --all")
 
-        backend = ScenarioBackend(url=backend_url)
         results: list[ScenarioResult] = []
         for name in targets:
             results.append(run_scenario(name, backend, out_dir))
@@ -495,9 +383,6 @@ def main() -> int:
 
         log.info("report: %s", out_dir)
         return 0 if summary["fail_count"] == 0 else 1
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 if __name__ == "__main__":
