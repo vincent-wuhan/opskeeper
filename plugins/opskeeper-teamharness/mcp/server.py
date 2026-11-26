@@ -15,7 +15,7 @@ Protocol (JSON-RPC 2.0 on stdin/stdout):
     write: {"jsonrpc": "2.0", "result": {...RootCauseJSON...}, "id": 2}
 
 Env vars (OPSKEEPER_GATEWAY_KEY / TRACEPARENT injected by qwenpaw on Worker start):
-    OPSKEEPER_BACKEND_URL  - default http://opskeeper:8443
+    OPSKEEPER_BACKEND_URL  - default http://opskeeper.opskeeper-system.svc.cluster.local:8443
     OPSKEEPER_GATEWAY_KEY  - optional at startup; required only for tools that call the
                              backend (backend passthrough + plugin-native REST tools).
                              Without it initialize / tools/list still work and a backend
@@ -37,8 +37,10 @@ import urllib.request
 from typing import Any
 
 from auth import (
+    GATEWAY_KEY_BACKEND_UNAVAILABLE_MESSAGE,
     GATEWAY_KEY_ENV,
     GATEWAY_KEY_MISSING_MESSAGE,
+    MissingCredentialsError,
     get_backend_url,
     get_tenant_id,
     has_gateway_key,
@@ -194,7 +196,7 @@ def health_check(timeout: int = 5) -> bool:
     # 无 GatewayKey（外部 AI 客户端直连 / eval-only 场景）：backend 调用本就会被 -32000
     # 拒绝，启动期没必要再去探测 backend——跳过，避免拖慢 initialize 响应。
     if not has_gateway_key():
-        log.info("health check skipped (%s not set; backend tools will return -32000)", GATEWAY_KEY_ENV)
+        log.warning("health check skipped: %s not set; %s", GATEWAY_KEY_ENV, GATEWAY_KEY_BACKEND_UNAVAILABLE_MESSAGE)
         return True
     url = get_backend_url().rstrip("/") + "/healthz"
     try:
@@ -338,11 +340,14 @@ def _missing_credentials_error(req_id: Any, tool_name: str) -> dict[str, Any] | 
     """
     if has_gateway_key():
         return None
-    METRICS.incr("tools_call_failure", tool=tool_name)
+    # 与其它 plugin-native 失败路径一致：两条计数都累加
+    if is_plugin_native(tool_name):
+        METRICS.incr("plugin_native_call_failure", tool=tool_name)
     log.warning(
         "rejected tools/call tool=%s: %s is not set (backend call needs it)",
         tool_name, GATEWAY_KEY_ENV,
     )
+    METRICS.incr("tools_call_failure", tool=tool_name)
     return _jsonrpc_error(
         req_id, -32000, GATEWAY_KEY_MISSING_MESSAGE,
         data={"tool": tool_name, "missing_env": GATEWAY_KEY_ENV},
@@ -524,6 +529,15 @@ def main() -> int:
         else:
             try:
                 resp = handler(req)
+            except MissingCredentialsError as e:
+                # 缺 OPSKEEPER_GATEWAY_KEY 是预期的配置错误，不是 internal error。
+                # 这是兜底（backstop）：各 backend 调用点应先过 _missing_credentials_error()
+                # 以省去构造请求体；但任何绕过前置检查、直接走到 sign_request() 的路径
+                # （含将来新增的工具）都统一映射到 -32000，而不是 -32603 + traceback。
+                log.warning("rejected method=%s: %s", method, e)
+                resp = _jsonrpc_error(
+                    req.get("id"), -32000, str(e), data={"missing_env": GATEWAY_KEY_ENV},
+                )
             except Exception as e:
                 log.exception("handler failed for method=%s", method)
                 resp = {

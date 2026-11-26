@@ -33,6 +33,26 @@ GATEWAY_KEY_MISSING_MESSAGE = (
 )
 
 
+# 与 GATEWAY_KEY_MISSING_MESSAGE 的措辞保持一致：后端调用会被 -32000 拒绝，直到配置了 key。
+# 单独成常量，供 server.health_check 的 WARNING 与测试断言共用，避免字面量漂移。
+GATEWAY_KEY_BACKEND_UNAVAILABLE_MESSAGE = (
+    "backend tools will return -32000 until " + GATEWAY_KEY_ENV + " is set"
+)
+
+
+class MissingCredentialsError(RuntimeError):
+    """OPSKEEPER_GATEWAY_KEY 未配置，无法调用 opskeeper backend。
+
+    继承 RuntimeError：既有的 `except RuntimeError` / `raise RuntimeError(...)` 语义不变，
+    同时让 server 主循环能按类型把它和真正的 internal error 区分开——
+    前者是预期的配置错误（-32000，WARNING，无 traceback），后者才打 traceback。
+    """
+
+    def __init__(self, message: str = GATEWAY_KEY_MISSING_MESSAGE) -> None:
+        super().__init__(message)
+
+
+
 def has_gateway_key() -> bool:
     """OPSKEEPER_GATEWAY_KEY 是否已配置（非空）。
 
@@ -43,10 +63,10 @@ def has_gateway_key() -> bool:
 
 
 def get_gateway_key() -> str:
-    """获取 Worker qwenpaw 注入的 GatewayKey；未配置时抛 RuntimeError。"""
+    """获取 Worker qwenpaw 注入的 GatewayKey；未配置时抛 MissingCredentialsError（RuntimeError 子类）。"""
     key = os.environ.get(GATEWAY_KEY_ENV, "")
     if not key:
-        raise RuntimeError(GATEWAY_KEY_MISSING_MESSAGE)
+        raise MissingCredentialsError(GATEWAY_KEY_MISSING_MESSAGE)
     return key
 
 

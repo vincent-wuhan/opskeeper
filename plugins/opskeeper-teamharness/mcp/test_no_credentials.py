@@ -17,16 +17,26 @@ OPSKEEPER_GATEWAY_KEY（它是 AgentTeams Worker 启动时由 controller 注入�
 """
 from __future__ import annotations
 
+import io
 import json
+import logging
 import os
 import select
 import subprocess
 import sys
+import threading
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(HERE, "server.py")
+
+# 进程内测试需要导入同目录的 server / auth（mcp/ 不是 package，与 test_alignment.py 做法一致）
+sys.path.insert(0, HERE)
+
+import server  # noqa: E402
+from auth import GATEWAY_KEY_MISSING_MESSAGE, MissingCredentialsError, get_gateway_key  # noqa: E402
 
 # 不可达 backend：端口 9（discard）在本机几乎必然 connection refused，不会碰到真实服务
 DEAD_BACKEND = "http://127.0.0.1:9"
@@ -114,6 +124,27 @@ def _tool_names(tools_list_resp: dict) -> list[str]:
     return [t["name"] for t in tools_list_resp["result"]["tools"]]
 
 
+def _final_metrics(stderr: str) -> dict:
+    """从子进程 stderr 里取最后一条 metrics JSON Line（Metrics 每次 incr 都 emit 一行）。"""
+    lines = [ln for ln in stderr.splitlines() if '"event": "opskeeper_mcp_metrics"' in ln]
+    assert lines, f"stderr 里没有 metrics JSON Line；stderr:\n{stderr}"
+    return json.loads(lines[-1])
+
+
+class _Recorder(logging.Handler):
+    """把日志记录按 level 收进内存，断言不依赖 stderr 是否被重定向 / 缓冲。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+    def lines(self, level: int) -> list[str]:
+        return [self.format(r) for r in self.records if r.levelno == level]
+
+
 class NoCredentialsStartupTests(unittest.TestCase):
     """4.2：无 OPSKEEPER_GATEWAY_KEY 也能正常启动并提供 initialize / tools/list。"""
 
@@ -143,13 +174,20 @@ class NoCredentialsStartupTests(unittest.TestCase):
         self.assertIn("loop.investigate", names)
         self.assertIn("state.get", names)
         # 启动期不得去探测 backend：无 key 时 initialize 应当立刻应答，
-        # 而不是等 health_check 对不可达地址的超时（OPSKEEPER_TIMEOUT=2）
+        # 而不是等 health_check 对不可达地址的超时（health_check 自带硬编码 5s 超时，
+        # 不读 OPSKEEPER_TIMEOUT；后者只作用于 tools/call）
         self.assertLess(elapsed, 1.5, f"无 key 启动耗时 {elapsed:.2f}s，疑似启动期仍去连 backend")
         # 无 key 时 stdout 两行都是合法 JSON-RPC（call() 已逐行 json.loads），
-        # 日志只进 stderr；启动日志应说明跳过了 health check
+        # 日志只进 stderr；缺 key 跳过 health check 必须是 WARNING（而不是 INFO）：
+        # 外部 AI 客户端的使用者需要被明确告知 backend 工具不可用、以及怎么修复
         self.assertEqual(len(srv._stdout_tail), 2)
         self.assertIn("health check skipped", stderr)
         self.assertIn("OPSKEEPER_GATEWAY_KEY", stderr)
+        self.assertIn("backend tools will return -32000", stderr)
+        self.assertRegex(
+            stderr, r"\[WARNING\][^\n]*health check skipped[^\n]*OPSKEEPER_GATEWAY_KEY",
+            f"缺 key 跳过 health check 应记 WARNING 并点名 OPSKEEPER_GATEWAY_KEY；stderr:\n{stderr}",
+        )
 
 
 class NoCredentialsBackendCallTests(unittest.TestCase):
@@ -193,6 +231,161 @@ class NoCredentialsBackendCallTests(unittest.TestCase):
         self.assertIn("rejected tools/call", stderr)
         self.assertNotIn("Traceback", stderr, "缺 key 不应被当成 internal error 打 traceback")
         self.assertNotIn("internal error", stderr)
+        # metrics：缺 key 的拒绝与其它失败路径同样计数——透传只记 tools_call_failure，
+        # plugin-native 两条都记（与 HTTPError / 不可达 / 非 JSON 分支一致）
+        metrics = _final_metrics(stderr)
+        by_tool = metrics["by_tool"]
+        self.assertEqual(by_tool["loop.investigate"]["tools_call_failure"], 1)
+        self.assertNotIn("plugin_native_call_failure", by_tool["loop.investigate"])
+        self.assertEqual(by_tool["state.get"]["tools_call_failure"], 1)
+        self.assertEqual(by_tool["state.get"]["plugin_native_call_failure"], 1,
+                         "缺 key 拒绝 plugin-native 工具时也必须累加 plugin_native_call_failure")
+        self.assertEqual(metrics["global"]["plugin_native_call_failure"], 1)
+        # 拒绝的调用绝不能被记成 success
+        self.assertEqual(metrics["global"].get("tools_call_success", 0), 0)
+        self.assertEqual(metrics["global"].get("plugin_native_call_success", 0), 0)
+
+
+class MissingCredentialsBackstopTests(unittest.TestCase):
+    """缺 key 的集中兜底（backstop）：任何绕过 _missing_credentials_error() 前置检查、
+    直接走到 sign_request() 的调用路径，都由主循环映射成 -32000 而不是 -32603。
+
+    为什么要测这个：-32000 行为目前依赖每个 backend 调用点都记得先调
+    _missing_credentials_error()。将来新增的分支（如 eval.* 工具 + RealEvalBackend）
+    只要漏掉这一步，就会退化成 -32603 internal error + traceback。
+    本测试用一个「忘了前置检查」的 handler 复现该退化场景，锁定兜底行为。
+
+    测试方式：进程内直接驱动真实的 server.main()（stdin/stdout 换成内存管道），
+    所以被测的就是生产环境那条 dispatch + except 链路，不是重新实现的替身。
+    """
+
+    def _run_main_with_forgetful_handler(self, requests: list[dict]) -> tuple[list[dict], list[logging.LogRecord], str]:
+        """用「直接调 sign_request、不做前置检查」的 handler 跑一次真实的 main()。
+
+        返回 (stdout 上的 JSON-RPC 响应, 捕获的日志记录, 捕获的 stderr 文本)。
+        所有全局状态（sys.std* / HANDLERS / 环境变量 / logger handler）在 finally 里还原，
+        避免污染同进程内的其它用例。
+        """
+        saved_streams = {name: getattr(server.sys, name) for name in ("stdin", "stdout", "stderr")}
+        saved_handlers = dict(server.HANDLERS)
+        saved_key = os.environ.pop(server.GATEWAY_KEY_ENV, None)
+        recorder = _Recorder()
+        logger = logging.getLogger("opskeeper-mcp")
+        logger.addHandler(recorder)
+        # 进程内跑 main() 时，server 的日志会同时流向 import 时绑定的真实 stderr
+        # （root StreamHandler）——测试期间临时抬掉 root handler，避免污染测试输出；
+        # 断言依据的是上面 recorder 捕获的 LogRecord，不依赖 stderr 文本。
+        root = logging.getLogger()
+        saved_root_handlers = list(root.handlers)
+        for h in saved_root_handlers:
+            root.removeHandler(h)
+        # stdin 用真实 os.pipe + 后台线程喂：main() 的 `for line in sys.stdin` 会阻塞读，
+        # 写端关闭（EOF）后循环自然退出——与子进程模式的退出方式一致。
+        read_fd, write_fd = os.pipe()
+        stdout_io, stderr_io = io.StringIO(), io.StringIO()
+        feeder: threading.Thread | None = None
+        try:
+            def _forgetful_handler(req: dict) -> dict:
+                # 「将来新增的 backend 工具」：没有 _missing_credentials_error() 前置检查，
+                # 直接走到 sign_request() → get_gateway_key()
+                return {"jsonrpc": "2.0", "id": req.get("id"), "result": server.sign_request(b"{}")}
+
+            server.HANDLERS["tools/call"] = _forgetful_handler
+            self.assertFalse(server.has_gateway_key(), "测试环境残留了 GatewayKey，无法复现缺 key 场景")
+
+            def _feed() -> None:
+                with os.fdopen(write_fd, "w", encoding="utf-8") as w:
+                    for r in requests:
+                        w.write(json.dumps(r) + "\n")
+
+            server.sys.stdin = os.fdopen(read_fd, "r", encoding="utf-8")
+            server.sys.stdout = stdout_io
+            server.sys.stderr = stderr_io
+            feeder = threading.Thread(target=_feed, daemon=True)
+            feeder.start()
+            rc = server.main()
+            self.assertEqual(rc, 0)
+        finally:
+            if feeder is not None:
+                feeder.join(timeout=5)
+            for name, value in saved_streams.items():
+                setattr(server.sys, name, value)
+            server.HANDLERS.clear()
+            server.HANDLERS.update(saved_handlers)
+            logger.removeHandler(recorder)
+            for h in saved_root_handlers:
+                root.addHandler(h)
+            if saved_key is not None:
+                os.environ[server.GATEWAY_KEY_ENV] = saved_key
+        responses = [json.loads(ln) for ln in stdout_io.getvalue().splitlines() if ln.strip()]
+        return responses, list(recorder.records), stderr_io.getvalue()
+
+    def test_unguarded_backend_call_maps_to_32000_not_internal_error(self):
+        """漏掉前置检查的路径：主循环兜底为 -32000、单条 WARNING、无 traceback。"""
+        requests = [
+            _rpc(1, "initialize", {}),
+            _rpc(2, "tools/call", {"name": "eval.run", "arguments": {}}),  # 假想的未来工具
+            _rpc(3, "tools/list"),
+        ]
+        responses, records, stderr_text = self._run_main_with_forgetful_handler(requests)
+
+        # 主循环对三个请求都完整应答，stdout 每一行都是合法 JSON-RPC（上面逐行 json.loads）
+        self.assertEqual([r["id"] for r in responses], [1, 2, 3], f"主循环未完整应答：{responses}")
+        self.assertNotIn("error", responses[0])
+        err = responses[1]["error"]
+        self.assertEqual(err["code"], -32000, f"兜底应映射到 -32000（而不是 -32603 internal error）：{err}")
+        self.assertEqual(err["message"], GATEWAY_KEY_MISSING_MESSAGE)
+        self.assertEqual(err["data"], {"missing_env": server.GATEWAY_KEY_ENV})
+        # 兜底之后进程（主循环）照常服务后续请求
+        self.assertNotIn("error", responses[2])
+        self.assertTrue(responses[2]["result"]["tools"])
+
+        # 预期的配置错误：恰好一条 WARNING，没有 ERROR、没有 traceback
+        backstop_logs = [r for r in records if "rejected method=" in r.getMessage()]
+        self.assertEqual(len(backstop_logs), 1, f"兜底应恰好记一条 WARNING：{[r.getMessage() for r in records]}")
+        self.assertEqual(backstop_logs[0].levelno, logging.WARNING, "兜底必须记 WARNING，不是 ERROR/exception")
+        self.assertIn(server.GATEWAY_KEY_ENV, backstop_logs[0].getMessage())
+        self.assertFalse(
+            [r for r in records if r.levelno >= logging.ERROR or r.exc_info],
+            f"兜底不应打 traceback / ERROR：{[r.getMessage() for r in records]}",
+        )
+        self.assertNotIn("Traceback", stderr_text, "兜底路径不应出现 traceback")
+
+    def test_backstop_never_logs_a_key_value(self):
+        """兜底路径不可能带出 key 值：异常只在 key 为空时抛出，消息是模块级常量。
+
+        用一个哨兵 key 证明：只要 key 存在，sign_request 就不会走兜底；而一旦兜底触发，
+        被记录的消息里不可能含有任何 key 值（此时 env 里的 key 必为空）。
+        """
+        sentinel = "sk-sentinel-BACKSTOP-MUST-NOT-LOG"
+        saved_key = os.environ.pop(server.GATEWAY_KEY_ENV, None)
+        try:
+            # (a) 有 key：get_gateway_key 正常返回，sign_request 不抛 MissingCredentialsError
+            with unittest.mock.patch.dict(os.environ, {server.GATEWAY_KEY_ENV: sentinel}):
+                self.assertEqual(get_gateway_key(), sentinel)
+                self.assertIn("Authorization", server.sign_request(b"{}"))  # 不抛异常
+                # (b) 把 env 里的 key 清空后才抛——异常对象在创建时 key 已为空
+                os.environ[server.GATEWAY_KEY_ENV] = ""
+                with self.assertRaises(MissingCredentialsError) as cm:
+                    get_gateway_key()
+        finally:
+            if saved_key is not None:
+                os.environ[server.GATEWAY_KEY_ENV] = saved_key
+        # 异常消息是 GATEWAY_KEY_MISSING_MESSAGE 常量：只含变量名与占位符，不含任何 key 值
+        self.assertNotIn(sentinel, str(cm.exception))
+        self.assertEqual(str(cm.exception), GATEWAY_KEY_MISSING_MESSAGE)
+        self.assertEqual(server.GATEWAY_KEY_MISSING_MESSAGE.count("OPSKEEPER_GATEWAY_KEY=<gateway-key>"), 1)
+
+    def test_missing_credentials_error_is_a_runtime_error_subclass(self):
+        """既有 `except RuntimeError` 语义不变：仍是 RuntimeError 子类、消息不变。"""
+        self.assertTrue(issubclass(MissingCredentialsError, RuntimeError))
+        with unittest.mock.patch.dict(os.environ, {server.GATEWAY_KEY_ENV: ""}):
+            with self.assertRaises(RuntimeError) as cm:  # 按 RuntimeError 也能接住
+                server.sign_request(b"{}")
+        self.assertIsInstance(cm.exception, MissingCredentialsError)
+        self.assertEqual(str(cm.exception), GATEWAY_KEY_MISSING_MESSAGE)
+        # 默认构造也带统一消息（不传参也不丢提示）
+        self.assertEqual(str(MissingCredentialsError()), GATEWAY_KEY_MISSING_MESSAGE)
 
 
 class WithKeyNormalPathIntactTests(unittest.TestCase):
