@@ -2,7 +2,7 @@ apiVersion: agentteams.agentteam/v1alpha1
 kind: AgentTeamPlugin
 metadata:
   name: opskeeper-teamharness
-  version: 1.0.75
+  version: 1.0.76
   description: |
     Opskeeper TeamHarness plugin — provides six deployed ops actors
     (alerter/investigator/reviewer/repairer/verifier/reporter)
@@ -176,6 +176,11 @@ metadata:
     accompanying backend change is the bounded node-side file inventory,
     which lives in the Go tree and does not alter this plugin's runtime
     behaviour. No runtime change in this release.
+    v1.0.76 adds four eval.* MCP tools (eval.list_scenarios / eval.run /
+    eval.get_status / eval.get_report) so external AI clients (Codex / Claude
+    Code) can drive teamharness eval scenarios over stdio MCP without
+    AgentTeam credentials. Adds fake/real backend modes (OPSKEEPER_EVAL_BACKEND)
+    and a lazy SIGTERM-safe flush that persists interrupted runs to disk.
     v1.0.68 preserves the human Matrix approval boundary and forwards approved
     final-demo incidents to a deterministic Manager recovery API, avoiding
     quota-sensitive LLM retries after the operator has already approved. It
