@@ -5,11 +5,11 @@
 
 ## 1. Runner 库化重构（纯提取，行为不变）
 
-- [ ] 1.1 在 `eval/runner.py` 中为 `SCENARIOS` 注册表补充元信息（name/description/所需参数），实现可导入的 `list_scenarios() -> list[ScenarioMeta]`
-- [ ] 1.2 抽出 `run_scenario(name, backend, out_dir) -> ScenarioResult`：剧本函数签名从 `(backend_url, out_dir)` 改为接收 backend 客户端对象，内部断言逻辑不变
-- [ ] 1.3 抽出 `write_reports(results, out_dir) -> dict`：产出 `<scenario>.json` / `summary.json` / `summary.md`，与现有 CLI 产物结构一致
-- [ ] 1.4 `main()` 改为调用上述库 API，保留 `--scenario` / `--all` / `--out` 参数、默认时间戳目录与退出码语义（全部通过为 0，否则非 0）
-- [ ] 1.5 验证 CLI 兼容性：重构前后各执行一次 `python3 eval/runner.py --all`，比对各剧本断言明细与最终状态一致（spec「重构不改变断言结果」场景）
+- [x] 1.1 在 `eval/runner.py` 中为 `SCENARIOS` 注册表补充元信息（name/description/所需参数），实现可导入的 `list_scenarios() -> list[ScenarioMeta]`
+- [x] 1.2 抽出 `run_scenario(name, backend, out_dir) -> ScenarioResult`：剧本函数签名从 `(backend_url, out_dir)` 改为接收 backend 客户端对象，内部断言逻辑不变
+- [x] 1.3 抽出 `write_reports(results, out_dir) -> dict`：产出 `<scenario>.json` / `summary.json` / `summary.md`，与现有 CLI 产物结构一致
+- [x] 1.4 `main()` 改为调用上述库 API，保留 `--scenario` / `--all` / `--out` 参数、默认时间戳目录与退出码语义（全部通过为 0，否则非 0）
+- [x] 1.5 验证 CLI 兼容性：重构前后各执行一次 `python3 eval/runner.py --all`，比对各剧本断言明细与最终状态一致（spec「重构不改变断言结果」场景）——基准产物存 `/tmp/eval-baseline/`，逐字段比对一致；新增 `eval/test_runner_lib.py` 覆盖导入无副作用 / list_scenarios / write_reports
 
 ## 2. EvalBackend 抽象（fake / real 双模式）
 

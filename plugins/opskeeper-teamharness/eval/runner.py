@@ -18,6 +18,13 @@
   # 输出到指定目录（默认 ./eval/reports/<timestamp>）
   python3 eval/runner.py --scenario alert_storm --out ./eval/reports/2026-08-26
 
+也可作为库导入（MCP server / 其他工具用，导入本身无副作用、不起 HTTP server）：
+
+  from runner import list_scenarios, run_scenario, write_reports, ScenarioBackend
+  metas = list_scenarios()                      # [ScenarioMeta(name, description)]
+  result = run_scenario("alert_storm", ScenarioBackend(url="http://..."), out_dir)
+  summary = write_reports([result], out_dir)     # <scenario>.json / summary.json / summary.md
+
 不依赖 qwenpaw / opskeeper backend（用 fake HTTP server 模拟），是 plugin
 本地的可重复验证 — CI 上能跑。
 """
@@ -61,6 +68,23 @@ class ScenarioResult:
     metrics: dict[str, Any] = field(default_factory=dict)
     assertions: list[dict[str, Any]] = field(default_factory=list)
     notes: str = ""
+
+
+@dataclass(frozen=True)
+class ScenarioMeta:
+    """剧本元信息：`list_scenarios()` 的返回项，也是 SCENARIOS 的注册元数据。"""
+    name: str
+    description: str
+
+
+@dataclass
+class ScenarioBackend:
+    """剧本函数接收的最小 backend 客户端对象。
+
+    剧本当前只拿到一个 backend URL，不做任何 HTTP 调用；T2 的
+    `EvalBackend`（fake/real）会在同一参数位替换掉它。
+    """
+    url: str
 
 
 # ── Fake opskeeper backend（plugin stdio MCP server 调它）─────────────────
@@ -183,7 +207,7 @@ def start_fake_backend() -> tuple[HTTPServer, str]:
 
 
 # ── 剧本 1: alert_storm ───────────────────────────────────────────────────
-def scenario_alert_storm(backend_url: str, out_dir: Path) -> ScenarioResult:
+def scenario_alert_storm(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
     """高频告警去重 + 派活决策正确性。"""
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
@@ -243,7 +267,7 @@ def scenario_alert_storm(backend_url: str, out_dir: Path) -> ScenarioResult:
 
 
 # ── 剧本 2: rca_loop ──────────────────────────────────────────────────────
-def scenario_rca_loop(backend_url: str, out_dir: Path) -> ScenarioResult:
+def scenario_rca_loop(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
     """根因错 → critic 否决 → 重派回路。"""
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
@@ -301,7 +325,7 @@ def scenario_rca_loop(backend_url: str, out_dir: Path) -> ScenarioResult:
 
 
 # ── 剧本 3: recovery_verify ───────────────────────────────────────────────
-def scenario_recovery_verify(backend_url: str, out_dir: Path) -> ScenarioResult:
+def scenario_recovery_verify(backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
     """修复 → recovery.verify → postmortem 闭环。"""
     started = datetime.now(timezone.utc).isoformat()
     t0 = time.time()
@@ -363,11 +387,75 @@ def scenario_recovery_verify(backend_url: str, out_dir: Path) -> ScenarioResult:
     )
 
 
-SCENARIOS: dict[str, Callable[[str, Path], ScenarioResult]] = {
+SCENARIO_DESCRIPTIONS: dict[str, str] = {
+    "alert_storm": "高频告警去重 + 派活决策正确性",
+    "rca_loop": "根因错 → critic 否决 → 重派回路",
+    "recovery_verify": "修复 → recovery.verify → postmortem 闭环",
+}
+
+SCENARIOS: dict[str, Callable[[ScenarioBackend, Path], ScenarioResult]] = {
     "alert_storm": scenario_alert_storm,
     "rca_loop": scenario_rca_loop,
     "recovery_verify": scenario_recovery_verify,
 }
+
+
+# ── 库 API（供 CLI 与 mcp/server.py 调用）────────────────────────────────
+def list_scenarios() -> list[ScenarioMeta]:
+    """按注册顺序返回剧本元信息，name 即 SCENARIOS 的 key。"""
+    return [
+        ScenarioMeta(name=name, description=SCENARIO_DESCRIPTIONS[name])
+        for name in SCENARIOS
+    ]
+
+
+def run_scenario(name: str, backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
+    """执行单个剧本并返回结果；未知剧本名抛 KeyError。"""
+    if name not in SCENARIOS:
+        raise KeyError(f"unknown scenario: {name}")
+    log.info("running scenario: %s", name)
+    r = SCENARIOS[name](backend, out_dir)
+    log.info("  status=%s duration=%.3fs", r.status, r.duration_seconds)
+    return r
+
+
+def write_reports(results: list[ScenarioResult], out_dir: Path) -> dict[str, Any]:
+    """写出 <scenario>.json / summary.json / summary.md，返回 summary 字典。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for r in results:
+        (out_dir / f"{r.name}.json").write_text(
+            json.dumps(asdict(r), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    # 汇总
+    summary = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "scenario_count": len(results),
+        "pass_count": sum(1 for r in results if r.status == "pass"),
+        "fail_count": sum(1 for r in results if r.status == "fail"),
+        "results": [asdict(r) for r in results],
+    }
+    (out_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8",
+    )
+
+    # Markdown 总结
+    md_lines = [
+        f"# opskeeper-teamharness eval 报告",
+        "",
+        f"- 时间：{summary['started_at']}",
+        f"- 剧本：{summary['scenario_count']} 个",
+        f"- 通过：{summary['pass_count']} / 失败：{summary['fail_count']}",
+        "",
+        "| 剧本 | 状态 | 耗时 (s) | 关键指标 |",
+        "|---|---|---|---|",
+    ]
+    for r in results:
+        key_metrics = ", ".join(f"{k}={v}" for k, v in list(r.metrics.items())[:3])
+        md_lines.append(f"| {r.name} | {r.status} | {r.duration_seconds:.3f} | {key_metrics} |")
+    (out_dir / "summary.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    return summary
 
 
 def main() -> int:
@@ -388,44 +476,11 @@ def main() -> int:
         if not targets:
             ap.error("specify --scenario or --all")
 
+        backend = ScenarioBackend(url=backend_url)
         results: list[ScenarioResult] = []
         for name in targets:
-            log.info("running scenario: %s", name)
-            r = SCENARIOS[name](backend_url, out_dir)
-            results.append(r)
-            (out_dir / f"{name}.json").write_text(
-                json.dumps(asdict(r), indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            log.info("  status=%s duration=%.3fs", r.status, r.duration_seconds)
-
-        # 汇总
-        summary = {
-            "started_at": datetime.now(timezone.utc).isoformat(),
-            "scenario_count": len(results),
-            "pass_count": sum(1 for r in results if r.status == "pass"),
-            "fail_count": sum(1 for r in results if r.status == "fail"),
-            "results": [asdict(r) for r in results],
-        }
-        (out_dir / "summary.json").write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8",
-        )
-
-        # Markdown 总结
-        md_lines = [
-            f"# opskeeper-teamharness eval 报告",
-            "",
-            f"- 时间：{summary['started_at']}",
-            f"- 剧本：{summary['scenario_count']} 个",
-            f"- 通过：{summary['pass_count']} / 失败：{summary['fail_count']}",
-            "",
-            "| 剧本 | 状态 | 耗时 (s) | 关键指标 |",
-            "|---|---|---|---|",
-        ]
-        for r in results:
-            key_metrics = ", ".join(f"{k}={v}" for k, v in list(r.metrics.items())[:3])
-            md_lines.append(f"| {r.name} | {r.status} | {r.duration_seconds:.3f} | {key_metrics} |")
-        (out_dir / "summary.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+            results.append(run_scenario(name, backend, out_dir))
+        summary = write_reports(results, out_dir)
 
         log.info("report: %s", out_dir)
         return 0 if summary["fail_count"] == 0 else 1
