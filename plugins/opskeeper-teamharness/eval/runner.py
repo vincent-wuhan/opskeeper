@@ -402,17 +402,28 @@ SCENARIOS: dict[str, Callable[[ScenarioBackend, Path], ScenarioResult]] = {
 
 # ── 库 API（供 CLI 与 mcp/server.py 调用）────────────────────────────────
 def list_scenarios() -> list[ScenarioMeta]:
-    """按注册顺序返回剧本元信息，name 即 SCENARIOS 的 key。"""
+    """按注册顺序返回剧本元信息，name 即 SCENARIOS 的 key。
+
+    描述缺失时降级为空串而不是抛异常：SCENARIOS 与 SCENARIO_DESCRIPTIONS 是两个
+    平行字典，漏登记描述属于注册表漂移，应在测试里暴露，而不是让 MCP
+    `eval.list_scenarios` 的调用方吃到 KeyError。
+    """
     return [
-        ScenarioMeta(name=name, description=SCENARIO_DESCRIPTIONS[name])
+        ScenarioMeta(name=name, description=SCENARIO_DESCRIPTIONS.get(name, ""))
         for name in SCENARIOS
     ]
 
 
 def run_scenario(name: str, backend: ScenarioBackend, out_dir: Path) -> ScenarioResult:
-    """执行单个剧本并返回结果；未知剧本名抛 KeyError。"""
+    """执行单个剧本并返回结果；未知剧本名抛 ValueError（参数非法，而非字典缺键）。
+
+    上层（MCP）据此映射 JSON-RPC ``-32602``：只捕获 ValueError 即可，不会把剧本
+    函数体里意外抛出的 KeyError 误报成参数错误。
+    """
     if name not in SCENARIOS:
-        raise KeyError(f"unknown scenario: {name}")
+        raise ValueError(
+            f"unknown scenario: {name!r}; available: {', '.join(SCENARIOS)}"
+        )
     log.info("running scenario: %s", name)
     r = SCENARIOS[name](backend, out_dir)
     log.info("  status=%s duration=%.3fs", r.status, r.duration_seconds)
