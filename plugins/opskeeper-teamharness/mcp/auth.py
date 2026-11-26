@@ -19,16 +19,34 @@ import os
 import time
 from typing import Any
 
+# GatewayKey 环境变量名：get_gateway_key / has_gateway_key 共用，避免两处字面量漂移
+GATEWAY_KEY_ENV = "OPSKEEPER_GATEWAY_KEY"
+
+# 缺 key 的统一提示。调用期（MCP tools/call）以 JSON-RPC -32000 原样返回给客户端，
+# 所以面向的是配置 MCP server 的外部 AI 客户端（Codex / Claude Code）使用者。
+GATEWAY_KEY_MISSING_MESSAGE = (
+    f"{GATEWAY_KEY_ENV} is not set: this tool needs the opskeeper backend and a GatewayKey. "
+    "Without it only tools that do not need the backend (e.g. initialize, tools/list) are available. "
+    "To call backend tools, inject the key via the MCP server environment "
+    f"(the env block of this server's mcpServers entry, e.g. {GATEWAY_KEY_ENV}=<gateway-key>); "
+    "inside AgentTeams the controller injects it on Worker provisioning."
+)
+
+
+def has_gateway_key() -> bool:
+    """OPSKEEPER_GATEWAY_KEY 是否已配置（非空）。
+
+    与 `get_gateway_key()` 共用同一判定：未配置时返回 False 而不抛异常，
+    供 server 在调用 backend 前做前置检查（返回明确错误而不是让 RuntimeError 逃逸）。
+    """
+    return bool(os.environ.get(GATEWAY_KEY_ENV, ""))
+
 
 def get_gateway_key() -> str:
-    """获取 Worker qwenpaw 注入的 GatewayKey。"""
-    key = os.environ.get("OPSKEEPER_GATEWAY_KEY", "")
+    """获取 Worker qwenpaw 注入的 GatewayKey；未配置时抛 RuntimeError。"""
+    key = os.environ.get(GATEWAY_KEY_ENV, "")
     if not key:
-        raise RuntimeError(
-            "OPSKEEPER_GATEWAY_KEY env var is empty. "
-            "agentteams-controller should inject this on Worker provisioning. "
-            "If running outside AgentTeams, set OPSKEEPER_GATEWAY_KEY manually."
-        )
+        raise RuntimeError(GATEWAY_KEY_MISSING_MESSAGE)
     return key
 
 

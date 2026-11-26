@@ -31,8 +31,8 @@
 
 ## 4. 无凭据独立启动与错误路径（D6）
 
-- [ ] 4.1 `mcp/server.py` backend 透传路径缺 `OPSKEEPER_GATEWAY_KEY` 时返回 JSON-RPC `-32000` 明确错误（调用期报错，进程保持存活）
-- [ ] 4.2 移除/放宽启动期对 GatewayKey 的强依赖：无 key 环境下 `initialize` 与 `tools/list` 正常响应，且 `tools/list` 包含全部 eval 工具（spec「无 GatewayKey 启动」场景）
+- [x] 4.1 `mcp/server.py` backend 透传路径缺 `OPSKEEPER_GATEWAY_KEY` 时返回 JSON-RPC `-32000` 明确错误（调用期报错，进程保持存活）
+- [x] 4.2 移除/放宽启动期对 GatewayKey 的强依赖：无 key 环境下 `initialize` 与 `tools/list` 正常响应，且 `tools/list` 包含全部 eval 工具（spec「无 GatewayKey 启动」场景）
 - [ ] 4.3 real 模式缺凭据时的 `eval.run` 前置校验：返回明确错误且不启动后台任务（spec「real 模式下缺少凭据」场景）
 
 ## 5. 测试对齐与文档
