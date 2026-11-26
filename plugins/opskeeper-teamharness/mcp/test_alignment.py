@@ -3,9 +3,10 @@
 
 无需网络，跑得快。覆盖：
 
-  - tools.py 列出的每个工具名都能在 backend 或 plugin native 解析（无悬挂名字）
+  - tools.py 列出的每个工具名都能在 backend / plugin native / plugin-local eval 解析（无悬挂名字）
   - NAME_REMAP 中 plugin 端名 → backend 名 的映射正确
   - PLUGIN_NATIVE 路由配置正确（method/path_template/path_param）
+  - PLUGIN_LOCAL_EVAL 路由配置正确（kind=eval）；eval.* 不在 NAME_REMAP 中
   - 端到端 stdio MCP subprocess：fake backend 收真实 backend 工具名
 
 运行：
@@ -26,7 +27,10 @@ sys.path.insert(0, HERE)
 
 from names import (  # noqa: E402
     NAME_REMAP,
+    PLUGIN_LOCAL_EVAL,
     PLUGIN_NATIVE,
+    eval_route,
+    is_plugin_local_eval,
     is_plugin_native,
     native_route,
     resolve_backend_name,
@@ -99,6 +103,44 @@ class NameResolutionTests(unittest.TestCase):
         for name in PLUGIN_NATIVE:
             self.assertNotIn(name, NAME_REMAP, f"{name} 同时在 NAME_REMAP 和 PLUGIN_NATIVE")
 
+    def test_no_overlap_between_eval_and_remap(self):
+        """eval.* 是 plugin-local：不进 NAME_REMAP（否则会被透传到 backend）。"""
+        for name in PLUGIN_LOCAL_EVAL:
+            self.assertNotIn(name, NAME_REMAP, f"{name} 同时在 NAME_REMAP 和 PLUGIN_LOCAL_EVAL")
+
+    def test_no_overlap_between_eval_and_native(self):
+        """eval.* 与 plugin-native 不重叠（两类路由互斥）。"""
+        for name in PLUGIN_LOCAL_EVAL:
+            self.assertNotIn(name, PLUGIN_NATIVE, f"{name} 同时在 PLUGIN_NATIVE 和 PLUGIN_LOCAL_EVAL")
+
+
+class EvalRoutingTests(unittest.TestCase):
+    """eval.* 走 plugin-local 路由：既不 remap、也不当 native。"""
+
+    EVAL_TOOLS = ("eval.list_scenarios", "eval.run", "eval.get_status", "eval.get_report")
+
+    def test_eval_tools_registered(self):
+        for name in self.EVAL_TOOLS:
+            self.assertIn(name, PLUGIN_LOCAL_EVAL, f"{name} 未在 PLUGIN_LOCAL_EVAL 登记")
+            self.assertEqual(PLUGIN_LOCAL_EVAL[name]["kind"], "eval")
+            self.assertTrue(PLUGIN_LOCAL_EVAL[name].get("handler"))
+
+    def test_is_plugin_local_eval(self):
+        for name in self.EVAL_TOOLS:
+            self.assertTrue(is_plugin_local_eval(name))
+            self.assertFalse(is_plugin_native(name))
+
+    def test_eval_tools_not_backend_resolvable(self):
+        """eval.* 不能被解析成 backend 工具（resolve_backend_name 返回 None）。"""
+        for name in self.EVAL_TOOLS:
+            self.assertIsNone(resolve_backend_name(name), f"{name} 不应被解析为 backend 工具")
+
+    def test_eval_route(self):
+        route = eval_route("eval.run")
+        self.assertIsNotNone(route)
+        self.assertEqual(route["kind"], "eval")
+        self.assertIsNone(eval_route("loop.investigate"))
+
 
 class ToolCatalogConsistencyTests(unittest.TestCase):
     """tools.py 列出的每个工具都能 resolve 到 backend 或 plugin native。"""
@@ -107,14 +149,44 @@ class ToolCatalogConsistencyTests(unittest.TestCase):
         self.tool_names = {t["name"] for t in get_tools()}
 
     def test_every_tool_resolvable(self):
-        """tools.py 里的每个 name 要么有 backend remap，要么是 plugin native，要么同名透传。"""
+        """tools.py 里的每个 name 要么能 resolve 到 backend，要么是 plugin native，要么是 plugin-local eval。"""
         for name in self.tool_names:
             is_native = is_plugin_native(name)
+            is_eval = is_plugin_local_eval(name)
             backend = resolve_backend_name(name)
             self.assertTrue(
-                is_native or backend is not None,
-                f"tool {name!r} 既非 plugin native 又无法 resolve 到 backend",
+                is_native or is_eval or backend is not None,
+                f"tool {name!r} 既非 plugin native / plugin-local eval，也无法 resolve 到 backend",
             )
+
+    def test_no_dangling_eval_keys(self):
+        """PLUGIN_LOCAL_EVAL 中所有 name 都必须在 tools.py 出现。"""
+        for name in PLUGIN_LOCAL_EVAL:
+            self.assertIn(
+                name, self.tool_names,
+                f"PLUGIN_LOCAL_EVAL key {name!r} 不在 tools.py",
+            )
+
+    def test_eval_tools_in_catalog(self):
+        """4 个 eval 工具在 tools/list 目录里，且带 description + inputSchema。"""
+        by_name = {t["name"]: t for t in get_tools()}
+        for name in EvalRoutingTests.EVAL_TOOLS:
+            self.assertIn(name, by_name, f"tools.py 缺少 eval 工具 {name!r}")
+            tool = by_name[name]
+            self.assertTrue(tool.get("description"), f"{name} 缺少 description")
+            self.assertEqual(tool.get("inputSchema", {}).get("type"), "object")
+
+    def test_eval_tool_schemas(self):
+        """eval.run / eval.get_status / eval.get_report 的必填参数正确。"""
+        by_name = {t["name"]: t for t in get_tools()}
+        run_schema = by_name["eval.run"]["inputSchema"]
+        self.assertIn("scenario", run_schema["properties"])
+        self.assertIn("timeout", run_schema["properties"])
+        self.assertEqual(run_schema.get("required"), ["scenario"])
+        for name in ("eval.get_status", "eval.get_report"):
+            schema = by_name[name]["inputSchema"]
+            self.assertIn("run_id", schema["properties"])
+            self.assertEqual(schema.get("required"), ["run_id"])
 
     def test_no_dangling_remap_keys(self):
         """NAME_REMAP 中所有 plugin 端 name 都必须在 tools.py 出现（避免改名字孤立）。"""

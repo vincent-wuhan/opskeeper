@@ -48,6 +48,7 @@ from auth import (
 )
 from tools import get_tools
 from names import is_plugin_native, native_route, resolve_backend_name
+from eval_tools import dispatch_eval_tool
 
 logging.basicConfig(
     level=os.environ.get("OPSKEEPER_LOG_LEVEL", "INFO"),
@@ -360,6 +361,18 @@ def handle_tools_call(req: dict[str, Any]) -> dict[str, Any]:
     tool_name = params.get("name", "")
     arguments = params.get("arguments") or {}
     req_id = req.get("id")
+
+    # 0) eval 工具（plugin-local，进程内执行）
+    #    必须排在 is_plugin_native 与 resolve_backend_name/normalize_backend_arguments 之前：
+    #    eval.* 既不是 plugin-native REST，也不是 backend 工具，绝不能落到 backend 透传
+    #    那条路上（normalize_backend_arguments 对未知参数会抛 ValueError → -32603）。
+    eval_resp = dispatch_eval_tool(tool_name, arguments, req_id)
+    if eval_resp is not None:
+        if "error" in eval_resp:
+            METRICS.incr("tools_call_failure", tool=tool_name)
+        else:
+            METRICS.incr("tools_call_success", tool=tool_name)
+        return eval_resp
 
     # 1) plugin native 路由（hitl.decide / state.put / state.get）
     if is_plugin_native(tool_name):
