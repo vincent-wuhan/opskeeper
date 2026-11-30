@@ -78,13 +78,20 @@ func PatrolOnce(targets []PatrolTarget, certWarnDays int, client *http.Client, n
 	for _, t := range targets {
 		fmt.Fprintf(&b, "  - target_ref: tgt:managed/%s\n", t.Name)
 		b.WriteString("    checks:\n")
-		for _, path := range []string{"/healthz", "/health"} {
-			c := probeHTTP(t.BaseURL+path, client)
-			fmt.Fprintf(&b, "      - { name: %s, result: %s, latency_ms: %s, detail: %s, layer: live }\n",
-				c.Name, c.Result, yamlNum(c.LatencyMs), yamlStr(c.Detail))
+		// URL 带 "!" 前缀 = 仅证书域（nginx/caddy 上只挂 TLS、无后端应用，
+		// /healthz 恒 502/404）：跳过 http 检查只做 cert-expiry，避免占位域
+		// 的常态 502 持续喂熔断（teams/rooms 曾因此 19201 次连续 fail）。
+		certOnly := strings.HasPrefix(t.BaseURL, "https://!")
+		probeBase := strings.TrimPrefix(t.BaseURL, "https://!")
+		if !certOnly {
+			for _, path := range []string{"/healthz", "/health"} {
+				c := probeHTTP(probeBase+path, client)
+				fmt.Fprintf(&b, "      - { name: %s, result: %s, latency_ms: %s, detail: %s, layer: live }\n",
+					c.Name, c.Result, yamlNum(c.LatencyMs), yamlStr(c.Detail))
+			}
 		}
-		if strings.HasPrefix(t.BaseURL, "https://") {
-			c := probeCert(strings.TrimPrefix(t.BaseURL, "https://"), certWarnDays)
+		if strings.HasPrefix(probeBase, "https://") {
+			c := probeCert(strings.TrimPrefix(probeBase, "https://"), certWarnDays)
 			fmt.Fprintf(&b, "      - { name: %s, result: %s, latency_ms: null, detail: %s, layer: live }\n",
 				c.Name, c.Result, yamlStr(c.Detail))
 		}
