@@ -111,6 +111,15 @@ func probeHTTP(url string, client *http.Client) patrolCheck {
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		return patrolCheck{Name: name, Result: "pass", LatencyMs: &lat, Layer: "live"}
 	}
+	// 拨测的目的是"服务死没死"，不是"这个路径存不存在/有没有鉴权"：
+	// - 401/403：鉴权墙后面服务活着，且 TLS 握手+HTTP 应答都正常 → degraded（可视提示）
+	// - 404：路径不存在但网关应答正常 → degraded
+	// 这些站点（basic auth 墙、无 /healthz 的纯证书域）曾以 2439 次连续 fail 把
+	// 熔断线打爆，auto-eligible 提案被连带 voided——拨测信号不该这样喂熔断。
+	if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404 {
+		d := fmt.Sprintf("HTTP %d（网关应答正常，服务存活）", resp.StatusCode)
+		return patrolCheck{Name: name, Result: "degraded", LatencyMs: &lat, Detail: &d, Layer: "live"}
+	}
 	d := fmt.Sprintf("HTTP %d", resp.StatusCode)
 	return patrolCheck{Name: name, Result: "fail", LatencyMs: &lat, Detail: &d, Layer: "live"}
 }

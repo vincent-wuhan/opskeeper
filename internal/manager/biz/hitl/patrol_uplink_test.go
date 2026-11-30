@@ -80,3 +80,36 @@ func TestCertDaysRegexCapture(t *testing.T) {
 		}
 	}
 }
+
+// 鉴权墙（401/403）与路径不存在（404）说明网关与服务存活，不该计 fail——
+// 曾以 2439 次连续 fail 打爆熔断线（basic auth 站点 + 无 /healthz 的证书域）。
+func TestProbeHTTPAuthWallsNotFail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/auth"):
+			w.WriteHeader(401)
+		case strings.HasSuffix(r.URL.Path, "/forbid"):
+			w.WriteHeader(403)
+		case strings.HasSuffix(r.URL.Path, "/missing"):
+			w.WriteHeader(404)
+		case strings.HasSuffix(r.URL.Path, "/bad"):
+			w.WriteHeader(502)
+		default:
+			w.WriteHeader(200)
+		}
+	}))
+	defer srv.Close()
+
+	for path, want := range map[string]string{
+		"/auth":    "degraded",
+		"/forbid":  "degraded",
+		"/missing": "degraded",
+		"/bad":     "fail",
+		"/":        "pass",
+	} {
+		c := probeHTTP(srv.URL+path, srv.Client())
+		if c.Result != want {
+			t.Errorf("%s: got %s, want %s (detail=%v)", path, c.Result, want, c.Detail)
+		}
+	}
+}
