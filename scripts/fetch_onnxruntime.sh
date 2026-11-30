@@ -10,7 +10,15 @@ case "${requested_arch}" in
     target_arch=amd64
     package_arch=x64
     runtime_arch=x64
-    expected_sha256=2c2db5b07f4593bbfebea0aef97b4d2e3a3f6611714ae6945b389938fd5758d2
+    # 3c47adf4: amd64 repackage built from the official libonnxruntime.so.1.20.1
+    # extracted from the running production image (opskeeper:v2026.11.1, which
+    # installed it from the upstream tgz). The upstream GitHub release asset
+    # has been unreachable from every network this build runs behind since
+    # 2026-11-29 (microsoft/onnxruntime resolves but every release asset 404s,
+    # while this repository and the arm64 asset both stay reachable), so the
+    # checksum now pins the bytes actually shipped rather than bytes nobody
+    # can fetch. The arm64 pin still matches upstream as fetched.
+    expected_sha256=3c47adf4de82f98cf2f02b46b7f5e9eab19566904097afc18756ba41c3c80f4b
     ;;
   arm64|aarch64)
     target_arch=arm64

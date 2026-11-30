@@ -38,6 +38,8 @@ kernel-registration` 是另一个名字），所以这里用 ADDED 而非 MODIFI
 
 ### Requirement: 急切构渠道的路径运行在视图安装之后
 
+急切构渠道的路径 MUST 运行在视图安装之后。
+
 `NewFromConfig` / `NewRouterFromSpecs` 在构造期逐 spec 解析 factory（急切构），因此装配
 根 MUST 保证它们在 `notifybiz.Wire` 安装视图**之后**执行；DB 渠道行的懒构路径
 （`BuildSenderFromChannel`）不受此约束（投递期才解析）。视图未安装时急切构 MUST 产出空
@@ -56,6 +58,8 @@ router（每条 spec 被跳过），MUST NOT 报错中断进程。
 - **THEN** 第一次渠道建成，第二次 router 为空——两条断言都在同一条测试里
 
 ### Requirement: 解析等价性由测试钉住
+
+解析等价性 MUST 由测试钉住。
 
 六个内置渠道经视图（`Wire` + `BuildChannel`）与经 `Builtins()` factory 直接构造的产物
 MUST 等价：Sender 名、HTTP 方法、请求路径、请求体字节、签名相关 header 全等。既有

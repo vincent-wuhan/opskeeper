@@ -39,6 +39,8 @@ MUST NOT 存在包级注册表（map / slice / 变量）、MUST NOT 存在绕过
 
 ### Requirement: 未装视图的进程一律拒绝构建
 
+系统 MUST 拒绝在未安装渠道视图的进程内构建任何渠道。
+
 视图未安装（从未安装、或已卸载）的进程里，`BuildChannel` 对任何渠道类型（包括六个
 内置类型）MUST 返回 `unknown channel type %q`，且 MUST NOT 产生任何日志。这是相对
 B2 的行为变更：回落路径与"未装视图时读旧 map"的保证一并退役。
