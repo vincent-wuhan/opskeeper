@@ -2,6 +2,14 @@
 
 本文件记录 opskeeper 各版本的主要变更。最新在上。
 
+## 2026.11.2 — 2026-11-30
+
+- Bind this release to backend source `c1978e01b2df9d778d5b5ece3a836433354ae8d2` (main HEAD at signing: the exploration harness foundation, the query_incidents MCP fix, the doc alignment and the Dockerfile.web syntax-directive removal).
+- Ship the MCP exploration harness foundation (S1): charters, a direct audit read port, the exploration orchestration and a deterministic five-invariant verdict engine, with an eleven-case known-bad trajectory table proving the engine goes red. Test-tree only; the server side is untouched.
+- Fix `query_incidents` being unusable over MCP: non-JSON BaseTool output is now wrapped by `invokeLoopMCPTool` before it reaches the canonical evidence digest, so a read-only tool can no longer fail the whole call there. The harness is what found it.
+- Serve the production SPA entry from the current dashboard build (`opskeeper-web:v2026.11.2-pre`) instead of the September demo build, and drop the `docker/dockerfile` syntax directive from `deploy/Dockerfile.web` so web image builds no longer require Docker Hub reachability.
+- Align the architecture/ops/upgrade docs with the shipped tool counts and the v2026.11.1 security patch.
+
 ## 2026.11.1 — 2026-11-25
 
 - Bind the release to backend source `b78c4dbdda44cc27898e0fba5df553b6ad0ad84c`.
