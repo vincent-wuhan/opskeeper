@@ -29,10 +29,10 @@ import pytest
 GATE_REL = Path("scripts/check_release_version.py")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-VERSION = "2026.11.0-rc.1"
-TAG = "v2026.11.0-rc.1"
-BASELINE = "main@aa2bb013f8c0c79c6ad49b946ee01ea50bc86004"
-BACKEND_COMMIT = "aa2bb013f8c0c79c6ad49b946ee01ea50bc86004"
+VERSION = "2026.11.2"
+TAG = "v2026.11.2"
+BASELINE = "main@c1978e01b2df9d778d5b5ece3a836433354ae8d2"
+BACKEND_COMMIT = "c1978e01b2df9d778d5b5ece3a836433354ae8d2"
 
 
 def load_gate():
@@ -54,13 +54,13 @@ def scaffold(root: Path, *, manifest_overrides: dict | None = None) -> Path:
     (root / "scripts").mkdir(parents=True, exist_ok=True)
     (root / "VERSION").write_text(f"{TAG}\n", encoding="utf-8")
     (root / "CHANGELOG.md").write_text(
-        f"## {VERSION} — 2026-11-18\n\n{BACKEND_COMMIT} teamharness {harness_version}\n",
+        f"## {VERSION} — 2026-11-30\n\n{BACKEND_COMMIT} teamharness {harness_version}\n",
         encoding="utf-8",
     )
     manifest = {
         "version": VERSION,
         "release_tag": TAG,
-        "release_candidate": True,
+        "release_candidate": False,
         "release_baseline_ref": BASELINE,
         "backend_commit": BACKEND_COMMIT,
         "release_branch_head_at_signing": BACKEND_COMMIT,
@@ -143,7 +143,7 @@ def test_every_drift_is_reported_not_only_the_first(tmp_path, capsys):
             "teamharness_version": "1.0.75",
             "web_hash": "a-web-tree-that-is-not-the-ones-head-web",
             "teamharness_source_tree": "a-plugin-tree-that-is-not-the-one",
-            "release_candidate": False,
+            "release_candidate": True,
             "license": "MIT",
         },
     )
