@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	"log/slog"
 )
@@ -58,9 +57,9 @@ func (p *promptRoutingSpawner) Spawn(_ context.Context, req InvestigationSpawnRe
 	}
 	p.mu.Unlock()
 	if angle == "依赖" {
-		return nil, context.DeadlineExceeded
+		return SpawnedInvestigation{}, context.DeadlineExceeded
 	}
-	return &chatruntime.Worker{Result: "结论:" + angle, SessionID: "s"}, nil
+	return SpawnedInvestigation{Answer: "结论:" + angle, SessionID: "s"}, nil
 }
 func (p *promptRoutingSpawner) StopWorker(context.Context, string) error { return nil }
 
