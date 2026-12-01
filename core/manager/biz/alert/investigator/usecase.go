@@ -28,6 +28,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
 	managerprom "github.com/vincent-wuhan/opskeeper/core/floor/prom"
+	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 )
 
@@ -130,6 +131,12 @@ type WorkerRunner interface {
 	// at the call site so a stale worker_id (e.g. after manager
 	// restart) doesn't block re-trigger.
 	StopWorker(ctx context.Context, workerID string) error
+	// SpawnWorker starts a named-agent worker and blocks until its
+	// terminal state (the multi-hypothesis verifier fans out one
+	// SpawnWorker per angle and collects each answer). It is the same
+	// chatruntime method the coordinator path uses, exposed through the
+	// port so the verifier does not import the agent kernel directly.
+	SpawnWorker(ctx context.Context, req chatruntime.SpawnRequest) (*chatruntime.Worker, error)
 }
 
 // MessageReader is an optional seam — when wired, the investigator
@@ -743,7 +750,7 @@ func (uc *Usecase) run(reportID string, incident alertmodel.Incident, dedupKeyVa
 		return
 	}
 
-	uc.finalizeAnswer(reportID, incident, finalAnswer, uc.countToolCalls(worker.SessionID), locale)
+	uc.finalizeAnswer(reportID, incident, finalAnswer, uc.countToolCalls(outcome.SessionID), locale)
 	terminalStatus = alertmodel.InvestigationStatusReady
 }
 

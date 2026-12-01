@@ -4402,6 +4402,12 @@ func (r investigationRunner) RunInvestigation(
 	}, nil
 }
 
+// SpawnWorker delegates to the chatruntime for the multi-hypothesis
+// verifier's per-angle fan-out (the port method added with the verifier).
+func (r investigationRunner) SpawnWorker(ctx context.Context, req aiopschatruntime.SpawnRequest) (*aiopschatruntime.Worker, error) {
+	return r.runtime.SpawnWorker(ctx, req)
+}
+
 func (r investigationRunner) StopWorker(ctx context.Context, workerID string) error {
 	return r.runtime.StopWorker(ctx, workerID)
 }

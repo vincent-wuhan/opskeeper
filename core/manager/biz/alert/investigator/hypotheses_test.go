@@ -2,13 +2,13 @@ package investigator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
-	chatruntime "github.com/vincent-wuhan/opskeeper/internal/manager/biz/aiops/chatruntime"
+	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
-	"github.com/vincent-wuhan/opskeeper/internal/pkg/llm"
 	"log/slog"
 )
 
@@ -42,6 +42,13 @@ type promptRoutingSpawner struct {
 	prompts *[]string
 }
 
+// RunInvestigation is part of the port but the prompt-routing test only
+// exercises the spawn path; a call here means the test drove the wrong
+// half of the usecase.
+func (p *promptRoutingSpawner) RunInvestigation(context.Context, InvestigationRequest) (InvestigationOutcome, error) {
+	return InvestigationOutcome{}, fmt.Errorf("promptRoutingSpawner: RunInvestigation not expected in this test")
+}
+
 func (p *promptRoutingSpawner) SpawnWorker(_ context.Context, req chatruntime.SpawnRequest) (*chatruntime.Worker, error) {
 	p.mu.Lock()
 	*p.prompts = append(*p.prompts, req.Prompt)
@@ -62,7 +69,7 @@ func TestVerifyHypotheses(t *testing.T) {
 	uc := &Usecase{log: slog.Default(), cfg: Config{}}
 	results := []hypothesisResult{{Angle: "容量", Answer: "根因A"}, {Angle: "变更", Answer: "根因B"}}
 
-	uc.summarizer = &fakeSummarizer{resp: &llm.ChatResp{Assistant: llm.Message{Content: "最终根因：根因A\n支撑证据：容量指标"}}}
+	uc.summarizer = &fakeSummarizer{resp: replyOf("最终根因：根因A\n支撑证据：容量指标")}
 	if got := uc.verifyHypotheses(context.Background(), &alertmodel.Incident{}, results, "zh"); !strings.Contains(got, "最终根因") {
 		t.Fatalf("verifier output missing verdict: %q", got)
 	}

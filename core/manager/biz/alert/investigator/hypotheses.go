@@ -19,11 +19,11 @@ import (
 	"sync"
 	"time"
 
+	pigai "github.com/MichaelKinsy/PiG/ai"
+	domain "github.com/vincent-wuhan/opskeeper/core/domain"
 	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
-	pigai "github.com/MichaelKinsy/PiG/ai"
 	pigmodel "github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
-	domain "github.com/vincent-wuhan/opskeeper/core/domain"
 
 	"log/slog"
 )
@@ -122,8 +122,16 @@ func (uc *Usecase) verifyHypotheses(ctx context.Context, incident *alertmodel.In
 			},
 			Tune: func(o *pigai.StreamOptions) { o.Temperature = 0 },
 		})
-		if err == nil && reply != nil && strings.TrimSpace(reply.Content) != "" {
-			return strings.TrimSpace(reply.Content)
+		if err == nil && reply != nil {
+			var text strings.Builder
+			for _, blk := range reply.Content {
+				if tc, ok := blk.(pigai.TextContent); ok {
+					text.WriteString(tc.Text)
+				}
+			}
+			if out := strings.TrimSpace(text.String()); out != "" {
+				return out
+			}
 		}
 		uc.log.Warn("verifier LLM failed, falling back to concatenated hypotheses",
 			slog.Any("err", err))

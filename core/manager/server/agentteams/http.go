@@ -313,7 +313,6 @@ func (h *Handler) hitlDecide(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "hitl decide channel disabled; use /v1/hitl/proposals/{id}/decision")
 		return
 	}
-	id, ok := mcpauth.FromContext(r.Context())
 	identity, ok := h.caller(r.Context())
 	if !ok {
 		auditHITL(r, auditport.ActionHITLDecide, "", identity, "", nil, errors.New("no resolved identity"))

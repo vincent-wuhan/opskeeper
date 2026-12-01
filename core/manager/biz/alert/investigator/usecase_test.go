@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
+	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
+	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 )
 
 // fakeRepo records every call so the tests can assert state transitions.
@@ -101,6 +102,13 @@ func (s *fakeSpawner) RunInvestigation(ctx context.Context, req InvestigationReq
 }
 
 func (s *fakeSpawner) StopWorker(_ context.Context, _ string) error { return nil }
+
+// SpawnWorker satisfies the port method the multi-hypothesis verifier
+// fans out through; the fake returns a worker with no transcript, which
+// is all the verifier reads back.
+func (s *fakeSpawner) SpawnWorker(ctx context.Context, req chatruntime.SpawnRequest) (*chatruntime.Worker, error) {
+	return &chatruntime.Worker{SessionID: "fake-spawn"}, nil
+}
 
 // TestEnqueue_DisabledByDefault — when cfg.Enabled is false, Enqueue
 // does nothing: no repo writes, no spawner calls. Default-off is the
