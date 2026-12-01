@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	pigai "github.com/MichaelKinsy/PiG/ai"
+	pigai "github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 	domain "github.com/vincent-wuhan/opskeeper/core/domain"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	pigmodel "github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
