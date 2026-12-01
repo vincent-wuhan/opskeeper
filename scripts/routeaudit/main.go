@@ -632,6 +632,7 @@ var Verdicts = []Verdict{
 	{File: "core/manager/server/hitl/http.go", Route: "/v1/hitl/proposals/{id}/approve", Handler: "h.approve"},
 	{File: "core/manager/server/hitl/http.go", Route: "/v1/hitl/proposals/{id}/expire", Handler: "h.expire"},
 	{File: "core/manager/server/hitl/http.go", Route: "/v1/hitl/proposals/{id}/reject", Handler: "h.reject"},
+	{File: "core/manager/server/hitl/http.go", Route: "/v1/hitl/proposals/{id}/decision", Handler: "h.decideExternal"},
 	{File: "core/manager/server/loop/admin.go", Route: "/{incident_id}/increment", Handler: "deps.incrementRetryCount"},
 	{File: "core/manager/server/loop/admin.go", Route: "/{incident_id}/reset", Handler: "deps.resetRetryCount"},
 

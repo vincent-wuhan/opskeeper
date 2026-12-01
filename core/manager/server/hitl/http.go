@@ -281,8 +281,9 @@ func (h *Handler) decideExternal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.ErrInvalid)
 		return
 	}
+	proposalID := chi.URLParam(r, "id")
 	snapshot, err := h.service.DecideExternal(r.Context(), bizhitl.ExternalDecisionInput{
-		ProposalID:   chi.URLParam(r, "id"),
+		ProposalID:   proposalID,
 		ProposalRef:  request.ProposalRef,
 		TargetRef:    request.TargetRef,
 		Decision:     mapExternalDecision(request.Decision),
@@ -290,6 +291,33 @@ func (h *Handler) decideExternal(w http.ResponseWriter, r *http.Request) {
 		Reason:       request.Reason,
 		DecidedAt:    request.DecidedAt,
 	})
+	// The gate-A decision is the same human (or walker-acted) approve/reject
+	// the internal channels book, so it owes the same audit row: action,
+	// proposal id, decision, and the approval hash that pins WHICH signed
+	// payload was approved. The hash is already a digest; the credential
+	// never appears.
+	status := auditport.StatusSuccess
+	cause := error(nil)
+	if err != nil {
+		status = auditport.StatusFailure
+		cause = err
+	}
+	ev := auditport.Event{
+		Action:       auditport.ActionHITLDecide,
+		ResourceType: auditport.ResourceHITLProposal,
+		ResourceID:   proposalID,
+		Status:       status,
+		Payload: map[string]any{
+			"source":        request.Source,
+			"decision":      request.Decision,
+			"approval_hash": request.ApprovalHash,
+			"proposal_ref":  request.ProposalRef,
+		},
+	}
+	if cause != nil {
+		ev.ErrorMessage = cause.Error()
+	}
+	auditport.SetAuditEvent(r, ev)
 	if err != nil {
 		writeError(w, err)
 		return
