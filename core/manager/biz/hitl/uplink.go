@@ -1,6 +1,6 @@
 package hitl
 
-// uplink.go — proposal 创建后自动上行 paperclip（BENY-907）。
+// uplink.go — proposal 创建后自动上行 paperclip（提案上行切片）。
 //
 // 闭环最后一环：opskeeper 产生高危提案 → 本 uplink 把 change-proposal v1
 // 契约块 POST 到 paperclip 桥接 issue → walker 事件摄入 → 门 A 审批 →

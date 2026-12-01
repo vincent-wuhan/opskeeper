@@ -1,6 +1,6 @@
 package hitl
 
-// patrol_uplink.go — 托管平台例行拨测（BENY-929 P1/P2，2026-11-05 架构修正：
+// patrol_uplink.go — 托管平台例行拨测（托管拨测切片 P1/P2，2026-11-05 架构修正：
 // 拨测属执行层职责，从 paperclip walker 迁回 opskeeper）。
 //
 // 链路：opskeeper 定期拨测托管目标（multica 等）→ 构造 ops-patrol-report v1
@@ -202,7 +202,7 @@ func PatrolUplinkLoop(ctx context.Context, up *PaperclipUplink, targets []Patrol
 	}
 }
 
-// certRenewalPrefile 证书到期自动提单（BENY-930 ①）：
+// certRenewalPrefile 证书到期自动提单（证书续期执行器切片 ①）：
 // 巡检发现证书 ≤ prefileDays（默认 30）天时，自动向 paperclip 提交
 // change-proposal（verb=cert-renewal，90 天授权窗口建议，auto-eligible），
 // 人批一次 = 批一个季度的轮换额度。季度幂等（进程内记录已提季度）。

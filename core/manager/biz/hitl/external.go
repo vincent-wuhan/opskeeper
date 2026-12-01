@@ -1,6 +1,6 @@
 package hitl
 
-// external.go — 外部决策面（paperclip walker）的门 A 决议入口（BENY-886）。
+// external.go — 外部决策面（paperclip walker）的门 A 决议入口（外部决策面加固切片）。
 //
 // 与 TransitionAgentTeams 的区别：后者绑定 MatrixEventID（IM 场景）；本入口绑定
 // paperclip 契约字段（proposal_ref / target_ref / approval_hash），fail-closed：

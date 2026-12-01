@@ -305,7 +305,7 @@ func auditHITL(r *http.Request, action, taskID string, identity domain.MCPCaller
 }
 
 func (h *Handler) hitlDecide(w http.ResponseWriter, r *http.Request) {
-	// BENY-886 加固：该通道写 state.HITL 无 proposal 哈希绑定，是弱通道。
+	// 对应切片 加固：该通道写 state.HITL 无 proposal 哈希绑定，是弱通道。
 	// 外部决策面（paperclip walker）上线后应设置 OPKEEPER_HITL_DECIDE_DISABLED=1
 	// 关闭，统一走 /v1/hitl/proposals/{id}/decision fail-closed 通道。
 	if os.Getenv("OPKEEPER_HITL_DECIDE_DISABLED") == "1" {

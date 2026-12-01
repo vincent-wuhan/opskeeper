@@ -8,7 +8,7 @@ import (
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 )
 
-// 验收（BENY-915）：同设备 10min 窗口内、不同规则的告警风暴归成一个组；
+// 验收（对应切片）：同设备 10min 窗口内、不同规则的告警风暴归成一个组；
 // 窗口外/跨设备不归并。
 func TestAggregationStormCollapsesToOneGroup(t *testing.T) {
 	now := time.Date(2026, 11, 6, 3, 0, 0, 0, time.UTC)

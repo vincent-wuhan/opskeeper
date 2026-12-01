@@ -1894,7 +1894,7 @@ func main() {
 	hitlProposalRepo := managerdatahitlstore.NewRepo(db)
 	hitlProposalSvc := managerbizhitl.NewService(hitlProposalRepo)
 	hitlProposalHandler := managerserverhitl.NewHandler(hitlProposalSvc)
-	// BENY-929：托管平台例行拨测（执行层产信号，paperclip 只消费契约；
+	// 托管拨测切片：托管平台例行拨测（执行层产信号，paperclip 只消费契约；
 	// 定位修正：例行证书/拨测属运营层例行，执行归 opskeeper，决策面只见周期流程审批）
 	if patrolTargets := managerbizhitl.ParsePatrolTargets(os.Getenv("OPSKEEPER_PATROL_TARGETS")); len(patrolTargets) > 0 {
 		go managerbizhitl.PatrolUplinkLoop(context.Background(), managerserverhitl.PatrolUplinkFromEnv(log), patrolTargets, patrolIntervalFromEnv(), log)
@@ -2507,7 +2507,7 @@ func main() {
 				// reaches the four locale resolvers (the "en" literal only
 				// ever reached the headless paths).
 				DefaultLocale: firstNonEmpty(os.Getenv("OPSKEEPER_DEFAULT_LOCALE"), aiopschatprompt.DefaultLocale),
-				// BENY-912 多假设并行 + Verifier（默认关闭）：
+				// 对应切片 多假设并行 + Verifier（默认关闭）：
 				// OPSKEEPER_INVESTIGATOR_HYPOTHESES="default" 启用四角度；
 				// 逗号分隔自定义角度；空=单 worker 历史行为。
 				HypothesisAngles: hypothesisAnglesFromEnv(),

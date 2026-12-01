@@ -1,6 +1,6 @@
 package investigator
 
-// hypotheses.go — 多假设并行调查 + Verifier 反向复核（BENY-912，借鉴
+// hypotheses.go — 多假设并行调查 + Verifier 反向复核（对应切片，借鉴
 // Resolve AI 的 Incidents Agent 结构）。
 //
 // 动机：单链推理的根因只有"一个模型的第一次猜测"。改成：一个 incident

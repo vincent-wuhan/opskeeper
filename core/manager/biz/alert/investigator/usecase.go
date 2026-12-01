@@ -212,7 +212,7 @@ type Config struct {
 	// provider (e.g. "zhipu" for GLM-4-air). Empty → router default.
 	SummarizerProvider string
 
-	// HypothesisAngles 非空 → 多假设并行模式（BENY-912）：每角度一个
+	// HypothesisAngles 非空 → 多假设并行模式（对应切片）：每角度一个
 	// 并行 worker；默认空 = 单 worker，行为与历史版本一致。
 	HypothesisAngles []string
 	// VerifierEnabled → 多假设结果经 LLM Verifier 反向复核合成。
@@ -675,7 +675,7 @@ func (uc *Usecase) run(reportID string, incident alertmodel.Incident, dedupKeyVa
 	ctx, cancel := context.WithTimeout(context.Background(), uc.cfg.WorkerTimeout)
 	defer cancel()
 
-	// BENY-912 多假设并行 + Verifier：角度配置非空时走并行路径，
+	// 对应切片 多假设并行 + Verifier：角度配置非空时走并行路径，
 	// 产出合成 finalAnswer 后复用统一收尾。
 	if len(uc.cfg.HypothesisAngles) > 0 {
 		uc.runHypothesisMode(ctx, reportID, incident, locale, ownerUserID, start)

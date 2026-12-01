@@ -1,6 +1,6 @@
 package alert
 
-// aggregation.go — 告警聚合降噪（BENY-915）。
+// aggregation.go — 告警聚合降噪（对应切片）。
 //
 // 缺口：dedupe 只按 规则×设备 去重，同根因不同规则的告警风暴
 // （CPU/延迟/错误率各红一遍）各自成 incident，值班被淹。

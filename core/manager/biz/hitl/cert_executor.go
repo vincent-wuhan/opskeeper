@@ -1,6 +1,6 @@
 package hitl
 
-// cert_executor.go — 证书轮换执行器（BENY-930 ②）。
+// cert_executor.go — 证书轮换执行器（证书续期执行器切片 ②）。
 //
 // 治理模型：周期授权（季度 approved 决议，90 天窗口）内自动执行，
 // 窗口外/无授权 fail-closed。执行动作白名单（只允许证书域操作）：

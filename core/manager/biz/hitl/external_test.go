@@ -1,6 +1,6 @@
 package hitl
 
-// external_test.go — 门 A 外部决议 fail-closed 测试（BENY-886）。
+// external_test.go — 门 A 外部决议 fail-closed 测试（外部决策面加固切片）。
 //
 // 用例与 walker/tests/vectors/change-proposal-v1.yaml decision_cases 一一对应：
 //   - decision-valid-approve        → 执行

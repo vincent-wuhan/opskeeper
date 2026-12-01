@@ -50,7 +50,7 @@ func (h *Handler) Register(router chi.Router) {
 		versioned.Post("/v1/hitl/proposals/{id}/approve", h.approve)
 		versioned.Post("/v1/hitl/proposals/{id}/reject", h.reject)
 		versioned.Post("/v1/hitl/proposals/{id}/expire", h.expire)
-		// 门 A 外部决议（paperclip walker，BENY-886）：fail-closed，绑定
+		// 门 A 外部决议（paperclip walker，对应切片）：fail-closed，绑定
 		// proposal_ref/target_ref/approval_hash 三重校验，过期返回 410
 		versioned.Post("/v1/hitl/proposals/{id}/decision", h.decideExternal)
 	})
