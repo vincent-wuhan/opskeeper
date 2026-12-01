@@ -71,17 +71,20 @@ services:
       OPSKEEPER_OPENAI_API_KEY: ${OPSKEEPER_OPENAI_API_KEY:-}
       OPSKEEPER_OPENAI_MODEL: ${OPSKEEPER_OPENAI_MODEL:-gpt-4o}
       OPSKEEPER_OPENAI_BASE_URL: ${OPSKEEPER_OPENAI_BASE_URL:-}
-      # AIOps agent kernel. "graph" enables the eino graph kernel +
-      # SkillRegistry.Resolve activation-keyword filter (skills with
-      # activation:keyword stay out of the prompt unless the user query
-      # mentions a keyword) + ToolBag deferral pipeline. "legacy" =
-      # historical for-loop runner with all tools always full-schema.
-      # Default flipped to graph 2026-05-08; flip to legacy to bisect.
-      OPSKEEPER_AGENT_KERNEL: ${OPSKEEPER_AGENT_KERNEL:-graph}
+      # AIOps agent 内核：graph 是为历史部署保留的拼写，等价于 PiG loop；
+      # pig 使用裸 PiG loop；未设置时默认使用 pig-sdk coding.Session 驱动；
+      # legacy 是 2.0 前的兼容循环；无法识别的值同样回退 legacy，
+      # 并在启动日志中告警。
+      OPSKEEPER_AGENT_KERNEL: ${OPSKEEPER_AGENT_KERNEL:-pig-sdk}
       # ToolBag deferral threshold. When tool count > this, specialty-tier
       # tools get redacted schemas (LLM must call ToolSearch to expand).
       # Default 30 is fine until marketplace grows the bag past it.
       OPSKEEPER_TOOLBAG_DEFERRAL_THRESHOLD: ${OPSKEEPER_TOOLBAG_DEFERRAL_THRESHOLD:-30}
+      # Marketplace install gate (S-1 fail-closed). Empty = gates ENFORCED,
+      # same as production. Dev clusters that need the bypass set
+      # OPSKEEPER_MARKETPLACE_DEVMODE=true in deploy/.env — explicit and
+      # auditable, never the default.
+      OPSKEEPER_MARKETPLACE_DEVMODE: ${OPSKEEPER_MARKETPLACE_DEVMODE:-}
       # ADR-009: cloud-side Prometheus. Manager remote_writes open-set
       # samples here and the aiops query_promql tool reads from it.
       OPSKEEPER_PROM_ENABLED: ${OPSKEEPER_PROM_ENABLED:-true}
@@ -90,7 +93,10 @@ services:
       OPSKEEPER_PROM_QUERY_URL: ${OPSKEEPER_PROM_QUERY_URL:-http://prometheus:9090/prometheus}
       # Knowledge base / RAG: local BGE embedding + qdrant. This mirrors
       # the install package default so the dev stack has KB search without
-      # an external embedding API key.
+      # an external embedding API key. The backend is pinned to qdrant
+      # because this stack runs the qdrant service below; the default is the
+      # embedded chromem engine, which would ignore this URL.
+      OPSKEEPER_VECTOR_BACKEND: ${OPSKEEPER_VECTOR_BACKEND:-qdrant}
       OPSKEEPER_QDRANT_URL: ${OPSKEEPER_QDRANT_URL:-http://qdrant:6333}
       OPSKEEPER_EMBEDDING_PROVIDER: ${OPSKEEPER_EMBEDDING_PROVIDER:-local}
       OPSKEEPER_EMBEDDING_MODEL: ${OPSKEEPER_EMBEDDING_MODEL:-bge-small-zh-v1.5}
@@ -289,8 +295,34 @@ services:
   # DuckDuckGo / Brave / Baidu / Sogou and returns a normalised JSON
   # response. Zero API key, zero quota. Only docker-internal port 8080
   # — manager reaches it at http://searxng:8080/search?q=...&format=json.
+  #
+  # It is behind a profile, and that is a correction rather than a preference.
+  #
+  # This used to read
+  #     image: ${SEARXNG_IMAGE:?set SEARXNG_IMAGE to a verified immutable image}
+  # which is a good rule (no floating tag) attached in a way that made the whole
+  # stack unstartable from a clean checkout: SEARXNG_IMAGE ships empty in
+  # .env.example, is documented nowhere, and no release pins one. Ten services,
+  # nine of which have nothing to do with web search, could not boot because one
+  # peripheral had no default.
+  #
+  # The pinning rule is kept; it is just asked of the person who opts in rather
+  # than of everybody. `make compose-search-up` refuses to start the profile
+  # without a pinned tag, and says so; `make compose-up` does not start it.
+  #
+  # Nothing depends_on this service, and the manager falls back to
+  # model.DefaultSearxngURL and reports an unreadable backend through the
+  # settings probe — so an operator who turns web search on without running the
+  # profile gets a configuration error naming the cause, which is the right
+  # place for it, rather than a stack that will not start.
+  #
+  # Note for anyone editing this: `${VAR:?...}` is evaluated while compose
+  # parses the file, BEFORE profiles are applied, so it fires for a service the
+  # run was never going to start. That is why the default is empty rather than
+  # why the check moved. Verified, not assumed.
   searxng:
-    image: ${SEARXNG_IMAGE:?set SEARXNG_IMAGE to a verified immutable image}
+    image: ${SEARXNG_IMAGE:-}
+    profiles: ["search"]
     container_name: opskeeper-searxng
     restart: unless-stopped
     environment:

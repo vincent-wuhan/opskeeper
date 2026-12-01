@@ -150,7 +150,7 @@ export default function SettingsChannels() {
           <Card className="overflow-hidden p-0">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-zinc-800/60 text-left text-[11px] uppercase tracking-wide text-zinc-500">
+                <tr className="border-b border-zinc-800/60 bg-zinc-950/40 text-left text-[11px] uppercase tracking-wider text-zinc-500">
                   <th className="px-4 py-2.5 font-medium">{tr('平台', 'Provider')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('名称', 'Name')}</th>
                   <th className="px-4 py-2.5 font-medium">app_id</th>
@@ -534,7 +534,7 @@ function IMAppEditor({
 
         {mode === 'webhook' && provider === 'feishu' && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="verify_token" hint={tr('飞书事件订阅 verification token（可选）', 'Larksuite event subscription verification token (optional)')}>
+            <Field label="verify_token" hint={tr('当前不参与事件校验（仅存档；事件校验依赖 encrypt_key 签名）', 'Not used for event verification today (stored only; event integrity relies on the encrypt_key signature)')}>
               <input
                 value={verifyToken}
                 onChange={(e) => setVerifyToken(e.target.value)}

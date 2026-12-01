@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1.7
+# (no syntax directive: the built-in frontend covers every instruction used
+# here, and pulling docker/dockerfile from Docker Hub is unreachable behind
+# the network this build runs in — point the daemon's registry-mirrors at an
+# reachable mirror if a future directive is genuinely needed)
 # opskeeper-web image — multi-stage. Stage 1 builds the SPA from web/, stage 2
 # bakes the built assets into nginx. nginx.conf and TLS certs are bind-mounted
 # at runtime by docker-compose, so operators can edit them without rebuilding.

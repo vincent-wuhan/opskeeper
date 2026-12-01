@@ -2,6 +2,31 @@
 
 本文件记录 opskeeper 各版本的主要变更。最新在上。
 
+## 2026.11.2 — 2026-11-30
+
+- Bind this release to backend source `c1978e01b2df9d778d5b5ece3a836433354ae8d2` (main HEAD at signing: the exploration harness foundation, the query_incidents MCP fix, the doc alignment and the Dockerfile.web syntax-directive removal).
+- Ship the MCP exploration harness foundation (S1): charters, a direct audit read port, the exploration orchestration and a deterministic five-invariant verdict engine, with an eleven-case known-bad trajectory table proving the engine goes red. Test-tree only; the server side is untouched.
+- Fix `query_incidents` being unusable over MCP: non-JSON BaseTool output is now wrapped by `invokeLoopMCPTool` before it reaches the canonical evidence digest, so a read-only tool can no longer fail the whole call there. The harness is what found it.
+- Serve the production SPA entry from the current dashboard build (`opskeeper-web:v2026.11.2-pre`) instead of the September demo build, and drop the `docker/dockerfile` syntax directive from `deploy/Dockerfile.web` so web image builds no longer require Docker Hub reachability.
+- Align the architecture/ops/upgrade docs with the shipped tool counts and the v2026.11.1 security patch.
+
+## 2026.11.1 — 2026-11-25
+
+- Bind the release to backend source `b78c4dbdda44cc27898e0fba5df553b6ad0ad84c`.
+- Security patch (the three S-level findings from the v2026.11.0 security review): the marketplace DevMode decision is now explicitly-true-only so the source allowlist and the signature gate are not bypassed in a default deployment; the IM bridge uses a dedicated restricted service account instead of the hardcoded superuser id 1 (and disables the IM face if that account cannot be ensured); Feishu webhook events are refused when EncryptKey is empty.
+
+## 2026.11.0 — 2026-11-24
+
+- Bind the release to backend source `f4b76a36a28b1c212f0ff242f6784fa0f2143923`, with the source boundary and the two source trees recorded in `RELEASE_VERSION.json`.
+- Runtime task lifecycle (runtime-management-gap §2): slot-before-claim admission, twelve `/v1/runtime-tasks` APIs, eight-table migration, worker execution loop with diagnostic and repair-preview handlers, and the ten-row restart/failover no-duplicate-execution matrix.
+- PiG adapter (pig-runtime-adapter §2–§3): lifecycle normalization into runtime health and task events, three-way capability admission with fail-closed sandbox enforcement, and the governed tool gateway (seven-gate admission, proposal-only writes, persistent call evidence with SHA-256-only parameters).
+- Plugins 0.3.0: readonly gains the incident reads and device inventory; observability gains knowledge retrieval and cross-host process comparison.
+- **BREAKING**（notifier B3，`notifier-legacy-map-removal`）：删除 `core/base/pkg/notify` 的旧 `channelFactories` map 与回落路径。`BuildChannel` 只读启动期安装的渠道视图：**视图未安装的进程对任何渠道类型（含 webhook 等六个内置）一律返回 `unknown channel type`**——此前该状态回落旧 map 可建六渠道。同时删除零生产调用者的导出符号 `RegisterChannel` 与 `RegisteredChannels`。以库形式 import 本包且不经装配根装视图的下游须改为自装 `ChannelResolver` 视图。仓库内生产路径不变：装配序同步修正（`cmd/opskeeper/main.go` 的 `NewFromConfig` 急切构渠道，连同其首个消费者 `alertSvc` 构造移到 `Wire` 之后；B2 期间该倒挂被回落掩盖）。错误文本 `unknown channel type %q` / `built an unnamed sender` 一字不改。
+
+## 2026.11.0-rc.1 — 2026-11-18
+
+- Bind the release to TeamHarness `1.0.75` and installer `1.4.3`, with the source boundary at backend/plugin source `aa2bb013f8c0c79c6ad49b946ee01ea50bc86004` and the two source trees recorded in `RELEASE_VERSION.json`.
+
 ## 2026.09.14-rc4 — 2026-09-14
 
 - Rebind the release candidate to TeamHarness `1.0.59`, projecting stable OpsKeeper stages into Matrix `agentteams.workflow` events for synchronized Element notices and AgentTeams Dashboard task-board progression; the `1.0.58` binding is superseded.
