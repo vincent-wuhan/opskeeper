@@ -10,7 +10,6 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
-	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 )
 
@@ -106,8 +105,8 @@ func (s *fakeSpawner) StopWorker(_ context.Context, _ string) error { return nil
 // SpawnWorker satisfies the port method the multi-hypothesis verifier
 // fans out through; the fake returns a worker with no transcript, which
 // is all the verifier reads back.
-func (s *fakeSpawner) SpawnWorker(ctx context.Context, req chatruntime.SpawnRequest) (*chatruntime.Worker, error) {
-	return &chatruntime.Worker{SessionID: "fake-spawn"}, nil
+func (s *fakeSpawner) Spawn(ctx context.Context, req InvestigationSpawnRequest) (SpawnedInvestigation, error) {
+	return SpawnedInvestigation{SessionID: "fake-spawn"}, nil
 }
 
 // TestEnqueue_DisabledByDefault — when cfg.Enabled is false, Enqueue

@@ -4402,10 +4402,30 @@ func (r investigationRunner) RunInvestigation(
 	}, nil
 }
 
-// SpawnWorker delegates to the chatruntime for the multi-hypothesis
-// verifier's per-angle fan-out (the port method added with the verifier).
-func (r investigationRunner) SpawnWorker(ctx context.Context, req aiopschatruntime.SpawnRequest) (*aiopschatruntime.Worker, error) {
-	return r.runtime.SpawnWorker(ctx, req)
+// Spawn implements the investigator's InvestigationSpawner port: it
+// translates the domain request to the chatruntime's spawn call and
+// projects the worker back to the fields the domain reads. Keeping the
+// translation here is what lets the alert domain hold a narrow port
+// instead of importing the kernel (decision 118's cycle stays cut).
+func (r investigationRunner) Spawn(ctx context.Context, req investigator.InvestigationSpawnRequest) (investigator.SpawnedInvestigation, error) {
+	worker, err := r.runtime.SpawnWorker(ctx, aiopschatruntime.SpawnRequest{
+		AgentName:   req.AgentName,
+		Prompt:      req.Prompt,
+		Background:  req.Background,
+		SessionKind: req.SessionKind,
+		OwnerUserID: req.OwnerUserID,
+	})
+	if err != nil {
+		return investigator.SpawnedInvestigation{}, err
+	}
+	if worker == nil {
+		return investigator.SpawnedInvestigation{}, fmt.Errorf("investigator: spawn returned no worker")
+	}
+	return investigator.SpawnedInvestigation{
+		Answer:    worker.Result,
+		SessionID: worker.SessionID,
+		Err:       worker.Err,
+	}, nil
 }
 
 func (r investigationRunner) StopWorker(ctx context.Context, workerID string) error {

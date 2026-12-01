@@ -49,7 +49,7 @@ func (p *promptRoutingSpawner) RunInvestigation(context.Context, InvestigationRe
 	return InvestigationOutcome{}, fmt.Errorf("promptRoutingSpawner: RunInvestigation not expected in this test")
 }
 
-func (p *promptRoutingSpawner) SpawnWorker(_ context.Context, req chatruntime.SpawnRequest) (*chatruntime.Worker, error) {
+func (p *promptRoutingSpawner) Spawn(_ context.Context, req InvestigationSpawnRequest) (SpawnedInvestigation, error) {
 	p.mu.Lock()
 	*p.prompts = append(*p.prompts, req.Prompt)
 	angle := ""

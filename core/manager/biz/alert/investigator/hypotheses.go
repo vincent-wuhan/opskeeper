@@ -21,7 +21,6 @@ import (
 
 	pigai "github.com/MichaelKinsy/PiG/ai"
 	domain "github.com/vincent-wuhan/opskeeper/core/domain"
-	chatruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	pigmodel "github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 
@@ -53,24 +52,23 @@ func (uc *Usecase) runHypotheses(ctx context.Context, incident *alertmodel.Incid
 		go func(i int, angle string) {
 			defer wg.Done()
 			prompt := renderAlertPrompt(incident, locale) + hypothesisDirective(angle)
-			worker, err := uc.spawner.SpawnWorker(ctx, chatruntime.SpawnRequest{
+			spawned, err := uc.spawner.Spawn(ctx, InvestigationSpawnRequest{
 				AgentName:   uc.cfg.AgentName,
 				Prompt:      prompt,
 				Background:  false,
 				SessionKind: "investigation",
 				OwnerUserID: ownerUserID,
 			})
-			if err != nil || worker == nil {
+			if err != nil {
 				results[i] = hypothesisResult{Angle: angle, Err: fmt.Errorf("spawn: %v", err)}
 				return
 			}
 			results[i] = hypothesisResult{
 				Angle:   angle,
-				Answer:  strings.TrimSpace(worker.Result),
-				Session: worker.SessionID,
-				Err:     nil,
+				Answer:  strings.TrimSpace(spawned.Answer),
+				Session: spawned.SessionID,
 			}
-			if e := strings.TrimSpace(worker.Err); e != "" {
+			if e := strings.TrimSpace(spawned.Err); e != "" {
 				results[i].Err = fmt.Errorf("worker: %s", e)
 			}
 		}(i, angle)
