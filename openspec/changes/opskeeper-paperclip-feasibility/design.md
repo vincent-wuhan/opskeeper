@@ -5,28 +5,19 @@
 - OpsKeeper 仓库：`release/20260922`，工作区在调研前无未提交变更。
 - Paperclip GitHub 元数据：TypeScript、MIT License、default branch `master`。
 - Paperclip 最新调研 commit：`0f14d261233c545aa6a8a38ec253c498a5130fff`，时间为 2026-09-27 UTC。
-- 本地存在 Paperclip 工作副本，但其 `master` 较旧且包含未提交改动；因此规范判断以 GitHub API 拉取的最新 `PLUGIN_SPEC.md`、plugin type、validator、plugin webhook schema 和 approval schema 为准。
+- 本地存在 Paperclip 工作副本 `<本地 paperclip 工作副本>`，但其 `master` 较旧且包含未提交改动；因此规范判断以 GitHub API 拉取的最新 `PLUGIN_SPEC.md`、plugin type、validator、plugin webhook schema 和 approval schema 为准。
 
 ## Implementation Tracking Snapshot (2026-09-30)
 
 Multica/OPC tracks implementation in staged issues. The current repository snapshot contains this feasibility specification only; it does not contain the connector runtime.
 
-- **S1 baseline and contract fixture: merged.** GitHub Paperclip PR #1 merged at `d6cb43c1c34b48c4adbaaee4920d259fcd2d7f72`; GitCode MR #1 merged at `9f235a0084913aa0ea9428a3f8927dc60a2f9ca1`.
-- **S2 Phase A read-only sync: independently verified, not merged.** The source archive is `paperclip-opskeeper-sync-source.tar.gz` (20,725 bytes, SHA-256 `157d0de4a7659d0399f1c9783bab12c93fbafd82a5510091ff0829cf6318ccb6`). Manifest gate, 10 unit/integration tests, 9 E2E checks, and TypeScript checking pass, but the archive has not been pushed to a Paperclip repository.
-- **S3 Phase B approval bridge: local patch/bundle delivered, not applied or merged.** The delivered Paperclip-side patch records 51/51 tests and includes apply/rollback evidence, but it still requires a credentialed operator to apply it to the authoritative Paperclip baseline, re-run validation, and create the review PR.
-- **S4 Phase C read-only tools and security review: merged.** GitHub Paperclip PR #2 merged at `cce7be1b26455b28fb1d903a44366009b37e5e11`; GitCode MR #2 merged at `8fb29cdbec67d1185e0b31b9459731cb4007df83`.
-- **S5 E2E/install/runbook/go-no-go: not started.** Self-hosted installation, disable/rollback, operator runbook, complete cross-phase E2E, and the final implementation report remain open.
+- **S1 baseline and contract fixture (对应切片): merged.** GitHub Paperclip PR #1 merged at `d6cb43c1c34b48c4adbaaee4920d259fcd2d7f72`; GitCode MR #1 merged at `9f235a0084913aa0ea9428a3f8927dc60a2f9ca1`.
+- **S2 Phase A read-only sync (对应切片): independently verified, not merged.** The source archive is `paperclip-opskeeper-sync-source.tar.gz` (20,725 bytes, SHA-256 `157d0de4a7659d0399f1c9783bab12c93fbafd82a5510091ff0829cf6318ccb6`). Manifest gate, 10 unit/integration tests, 9 E2E checks, and TypeScript checking pass, but the archive has not been pushed to a Paperclip repository.
+- **S3 Phase B approval bridge (对应切片): local patch/bundle delivered, not applied or merged.** The delivered Paperclip-side patch records 51/51 tests and includes apply/rollback evidence, but it still requires a credentialed operator to apply it to the authoritative Paperclip baseline, re-run validation, and create the review PR.
+- **S4 Phase C read-only tools and security review (对应切片): merged.** GitHub Paperclip PR #2 merged at `cce7be1b26455b28fb1d903a44366009b37e5e11`; GitCode MR #2 merged at `8fb29cdbec67d1185e0b31b9459731cb4007df83`.
+- **S5 E2E/install/runbook/go-no-go (对应切片): not started.** Self-hosted installation, disable/rollback, operator runbook, complete cross-phase E2E, and the final implementation report remain open.
 
 Accordingly, future implementation tasks in `tasks.md` remain unchecked until their artifacts are accepted in the authoritative Paperclip repository or the relevant operational environment. Multica issue status or an attachment alone is not treated as repository-level completion.
-
-## Implementation Tracking Snapshot (2026-10-09)
-
-The current Paperclip plugin baseline is authoritative `master@cce7be1b26455b28fb1d903a44366009b37e5e11`. GitHub Paperclip PR #3 merged into `master` at `5541357c55b1d39f5b5350eac5993ea1bada1765` on 2026-10-09.
-
-- **Current SDK Phase A plugin: merged.** `packages/plugins/plugin-opskeeper-sync` now provides plugin ID `paperclip.opskeeper-sync` version `0.1.0`. It polls every minute through the host HTTP bridge, mirrors incidents and details into company-scoped plugin state, advances a cursor, merges idempotently, marks stale state, isolates one company failure from another, paginates visible companies, enforces HTTPS and host allowlisting, disables redirects, bounds requests and storage, validates deep-link schemes, resolves the token from a secret reference, and exposes only read-only lookup/detail/sync-state tools plus an incident-list dashboard widget.
-- **Validation.** Plugin tests pass at 2 files / 6 tests, followed by plugin typecheck and build. Repository typecheck and build pass. Full local `pnpm test:run` reached 13,573 passing tests, 84 skipped, and 13 failures in existing runtime-cache suites because macOS rejects renaming their read-only staging directories; a focused rerun reproduced the same `EACCES`. In GitHub CI, policy, typecheck/release registry, build, runner, all server/chat/workspace shards, serialized suites, e2e, canary dry run, Docker context integrity, and isolated native Runner checks passed. The fork repository's Dependency Review check remains unsupported and failed, matching merged PR #1 and PR #2; it was not a merge blocker.
-- **Accepted task updates.** Tasks 3.1, 3.3, 3.4, and 3.5 are complete in the authoritative Paperclip repository. Task 3.1 records the current SDK baseline above.
-- **Remaining gaps.** The UI is an incident list with deep links; timeline, RCA summary, and evidence are available through read-only tools but not yet a full detail page. The merged plugin does not yet implement per-principal tool rate limiting or its own audit log, the approval bridge, scoped OpsKeeper service account, live Paperclip + OpsKeeper installation E2E, source-removal tombstones, packaging into a self-hosted deployment, operator runbook, security review, or final go/no-go report. Therefore those tasks remain unchecked.
 
 ## Paperclip 能力
 

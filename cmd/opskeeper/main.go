@@ -207,8 +207,8 @@ import (
 	internalagentteams "github.com/vincent-wuhan/opskeeper/core/manager/agentteams"
 	agentteamsstate "github.com/vincent-wuhan/opskeeper/core/manager/biz/agentteams/state"
 	managerbizreport "github.com/vincent-wuhan/opskeeper/core/manager/biz/report"
-	managerreportdata "github.com/vincent-wuhan/opskeeper/core/manager/data/report/store"
 	pigruntimedata "github.com/vincent-wuhan/opskeeper/core/manager/data/pigruntime"
+	managerreportdata "github.com/vincent-wuhan/opskeeper/core/manager/data/report/store"
 	runtimemgmtstore "github.com/vincent-wuhan/opskeeper/core/manager/data/runtimemgmt/store"
 	internaldataguard "github.com/vincent-wuhan/opskeeper/core/manager/dataguard"
 	internaldataguardheuristic "github.com/vincent-wuhan/opskeeper/core/manager/dataguard/heuristic"
@@ -1894,6 +1894,12 @@ func main() {
 	hitlProposalRepo := managerdatahitlstore.NewRepo(db)
 	hitlProposalSvc := managerbizhitl.NewService(hitlProposalRepo)
 	hitlProposalHandler := managerserverhitl.NewHandler(hitlProposalSvc)
+	// 托管拨测切片：托管平台例行拨测（执行层产信号，paperclip 只消费契约；
+	// 定位修正：例行证书/拨测属运营层例行，执行归 opskeeper，决策面只见周期流程审批）
+	if patrolTargets := managerbizhitl.ParsePatrolTargets(os.Getenv("OPSKEEPER_PATROL_TARGETS")); len(patrolTargets) > 0 {
+		go managerbizhitl.PatrolUplinkLoop(context.Background(), managerserverhitl.PatrolUplinkFromEnv(log), patrolTargets, patrolIntervalFromEnv(), log)
+		log.Info("hitl: managed patrol uplink started", "targets", len(patrolTargets))
+	}
 	toolWiring.RecoveryAudit = hitlRecoveryAuditRepo{repo: hitlProposalRepo}
 	toolWiring.RepairPreview = repairpreviewcontrol.NewGate(
 		repairPreviewRepository,
@@ -2492,14 +2498,20 @@ func main() {
 				MaxConcurrent:      maxCC,
 				// Fall-back language for auto-fire + backfill (no request
 				// context, no Accept-Language). Manual triggers override per
-				// request. The fallback used to be "en", argued as "match
-				// the English SPA" — but the SPA localises itself from the
-				// operator's timezone and a zh-CN console was still getting
-				// English AI prose, because the default only ever reached
-				// the headless paths. It is now the same DefaultLocale the
-				// four locale resolvers share; OPSKEEPER_DEFAULT_LOCALE still
-				// overrides it. See [[feedback_ai_output_locale]].
+				// request. Default "en" so a fresh deployment matches the
+				// English SPA by default; ops sets OPSKEEPER_DEFAULT_LOCALE=zh
+				// for an explicitly Chinese-default install.
+				// See [[feedback_ai_output_locale]].
+				// main's fix folded in: the default now uses the shared
+				// aiopschatprompt.DefaultLocale resolver so the value also
+				// reaches the four locale resolvers (the "en" literal only
+				// ever reached the headless paths).
 				DefaultLocale: firstNonEmpty(os.Getenv("OPSKEEPER_DEFAULT_LOCALE"), aiopschatprompt.DefaultLocale),
+				// 对应切片 多假设并行 + Verifier（默认关闭）：
+				// OPSKEEPER_INVESTIGATOR_HYPOTHESES="default" 启用四角度；
+				// 逗号分隔自定义角度；空=单 worker 历史行为。
+				HypothesisAngles: hypothesisAnglesFromEnv(),
+				VerifierEnabled:  os.Getenv("OPSKEEPER_INVESTIGATOR_VERIFIER") == "1",
 			}, log)
 			// Same InvestigationRepo also implements the
 			// related-alerts query (same DB handle, different method).
@@ -4390,6 +4402,32 @@ func (r investigationRunner) RunInvestigation(
 	}, nil
 }
 
+// Spawn implements the investigator's InvestigationSpawner port: it
+// translates the domain request to the chatruntime's spawn call and
+// projects the worker back to the fields the domain reads. Keeping the
+// translation here is what lets the alert domain hold a narrow port
+// instead of importing the kernel (decision 118's cycle stays cut).
+func (r investigationRunner) Spawn(ctx context.Context, req investigator.InvestigationSpawnRequest) (investigator.SpawnedInvestigation, error) {
+	worker, err := r.runtime.SpawnWorker(ctx, aiopschatruntime.SpawnRequest{
+		AgentName:   req.AgentName,
+		Prompt:      req.Prompt,
+		Background:  req.Background,
+		SessionKind: req.SessionKind,
+		OwnerUserID: req.OwnerUserID,
+	})
+	if err != nil {
+		return investigator.SpawnedInvestigation{}, err
+	}
+	if worker == nil {
+		return investigator.SpawnedInvestigation{}, fmt.Errorf("investigator: spawn returned no worker")
+	}
+	return investigator.SpawnedInvestigation{
+		Answer:    worker.Result,
+		SessionID: worker.SessionID,
+		Err:       worker.Err,
+	}, nil
+}
+
 func (r investigationRunner) StopWorker(ctx context.Context, workerID string) error {
 	return r.runtime.StopWorker(ctx, workerID)
 }
@@ -4630,6 +4668,35 @@ func (a edgeAuthAdapter) AuthenticateEdge(ctx context.Context, accessKey, secret
 // falling back to "" if all are empty. Used at the LLM provider wiring
 // site to layer "config → env default → hard-coded default" without
 // nesting ternaries.
+// hypothesisAnglesFromEnv 解析 OPSKEEPER_INVESTIGATOR_HYPOTHESES：
+// "default" → 内置四角度；逗号分隔 → 自定义；空/未设 → nil（单 worker）。
+// patrolIntervalFromEnv 解析 OPSKEEPER_PATROL_INTERVAL（Go duration，默认 5m）。
+func patrolIntervalFromEnv() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("OPSKEEPER_PATROL_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 5 * time.Minute
+}
+
+func hypothesisAnglesFromEnv() []string {
+	v := strings.TrimSpace(os.Getenv("OPSKEEPER_INVESTIGATOR_HYPOTHESES"))
+	if v == "" {
+		return nil
+	}
+	if v == "default" {
+		return investigator.DefaultHypothesisAngles
+	}
+	var angles []string
+	for _, a := range strings.Split(v, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			angles = append(angles, a)
+		}
+	}
+	return angles
+}
+
 // parseRegistryIndexes reads the registry env var.
 //
 // A malformed entry is dropped with a nil result rather than guessed at. The

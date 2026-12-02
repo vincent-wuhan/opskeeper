@@ -427,10 +427,18 @@ import (
 // （`MintToken`/`RunFixedSequence`/`HasToken`/`TokenLength`）。它们记
 // test-only 是正确归类——S2 的真探索者与 S3 的回放生成器是它们的消费方，
 // 在那之前只有测试点亮，与 S2 `NewLifecycleSink` 落点同一形态。
+//
+// 917 → 924 / 614 → 618 / 303 → 306：walker-gate-A 集成线合入（告警风暴
+// 聚合、多假设并行验证 + verifier、HITL 外部决策端点、证书巡逻执行器）。
+// +5/+2/+3 全部是本线新包/新文件的对外入口（多假设 spawner、外部决策
+// handler、聚合投影）——消费方在本线自身的测试里，test-only 是诚实归类，
+// 后续接线落地时回调。decision 118 的 alert <-> aiops 环保持切断：
+// 多假设验证经 alert 域内的 InvestigationSpawner 窄端口调用 kernel，
+// 装配根注入，域图不增边。
 const (
-	unreachableBudget    = 917
-	deadSymbolBudget     = 614
-	testOnlySymbolBudget = 303
+	unreachableBudget    = 924
+	deadSymbolBudget     = 618
+	testOnlySymbolBudget = 306
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
