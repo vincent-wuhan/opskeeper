@@ -161,7 +161,23 @@ func (w *RetryWorker) retryOne(ctx context.Context, d *model.Delivery, now time.
 	msg := buildIncidentMessage(incident, now)
 	sentAt := now
 	finished := now
-	sendErr := w.notifier.Send(ctx, msg, channel.Name)
+	// Persisted channel: dispatch the way MaybeNotify does — build the
+	// typed sender from ChannelType + ConfigJSON and deliver through the
+	// SendVia seam. The old by-name Send here made every retry of a
+	// UI-created channel burn its whole attempt budget on
+	// `notify: channel "..." not configured`, because the router only
+	// knows the env-configured channel names.
+	var sendErr error
+	if channel.ID > 0 {
+		sender, berr := BuildSenderFromChannel(channel)
+		if berr != nil {
+			sendErr = berr
+		} else {
+			sendErr = w.notifier.SendVia(ctx, msg, sender)
+		}
+	} else {
+		sendErr = w.notifier.Send(ctx, msg, channel.Name)
+	}
 	status := model.DeliveryStatusSuccess
 	var errMsg *string
 	eventType := model.EventTypeNotificationSent

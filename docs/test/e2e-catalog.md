@@ -100,12 +100,12 @@
 | # | 用例 | 触发 | 关键断言点 | 优 | 实现 |
 |---|---|---|---|---|---|
 | G1 | Channel CRUD + reveal | `/v1/notification-channels` + reveal | DB 行对、secret 加密 at-rest | **P0** | ✅ `tests/e2e/notify_channel_crud_test.go` |
-| G2 | 测试通道按钮 | `POST /v1/notification-channels/{id}/test` | 真发一条到目标 | **P0** | |
+| G2 | 测试通道按钮 | `POST /v1/notification-channels/{id}/test` | 真发一条到目标 | **P0** | ✅ `tests/e2e/notify_channel_test_button_test.go` |
 | G3 | Slack attachments 富格式 | G2 测 slack | text=`[CRITICAL]…`、attachment color/fields/footer 全对 | **P0** | ✅ `tests/e2e/notify_slack_test.go` |
 | G4 | Feishu/DingTalk 签名 | G2 测 feishu/dingtalk | timestamp+sign 字段在 payload/URL | P1 | ✅ `tests/e2e/notify_signed_test.go` |
 | G5 | Telegram chatID 在 secret | G2 测 telegram | sendMessage 带 chat_id | P1 | |
 | G6 | WeCom 凭证在 URL | G2 测 wecom | URL 含 key,不发 secret 头 | P2 | |
-| G7 | delivery retry worker | mock channel 返 500 | 5 次指数退避后 status=failed | P1 | |
+| G7 | delivery retry worker | mock channel 返 500 | 5 次指数退避后 status=failed | P1 | ✅ `tests/e2e/notify_retry_worker_test.go` |
 | G8 | 渠道在 200 里拒收 | mock 渠道回 200 + errcode≠0 | test 按钮报 accepted=false 并带上渠道错误码 | P1 | ✅ `tests/e2e/notify_errcode_test.go` |
 
 ## 域 H — Channels(双向 IM bot)
