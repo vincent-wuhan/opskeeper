@@ -2,8 +2,10 @@ package aiops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -639,3 +641,38 @@ func (f dumpReadRepoFake) ReadByMessageID(context.Context, string) (*model.CallD
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// TestTraceJSON_NullTurnOmitsFields locks the omitempty contract at the
+// wire layer: an upgrade-prior (all-NULL) row must serialise a turn
+// WITHOUT the audit keys and aggregates WITHOUT cache_hit_ratio /
+// tokens_total / cost_total. The FE renders absence as 无数据; a
+// present-but-zero key would read as an observed zero. Spec 场景
+// "无缓存数据不造假" pinned at the byte level, not just the struct.
+func TestTraceJSON_NullTurnOmitsFields(t *testing.T) {
+	msgs := []*model.Message{
+		{ID: "a1", Role: model.RoleAssistant, CreatedAt: time.Now().UTC()},
+	}
+	trace := buildSessionTrace("s1", msgs, nil, false, false)
+	b, err := json.Marshal(trace)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	s := string(b)
+	for _, banned := range []string{
+		`"cost_usd"`, `"duration_ms"`, `"request_id"`, `"tokens"`,
+		`"cache_hit_ratio"`, `"tokens_total"`, `"cost_total"`, `"wall_ms"`,
+	} {
+		if strings.Contains(s, banned) {
+			t.Errorf("NULL row emitted %s in %s", banned, s)
+		}
+	}
+	for _, want := range []string{
+		`"seq":1`, `"message_id":"a1"`, `"role":"assistant"`,
+		`"turns"`, `"aggregates"`, `"children"`, `"capabilities"`,
+		`"dump_enabled"`, `"can_read_dump"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in %s", want, s)
+		}
+	}
+}
