@@ -109,6 +109,7 @@ import (
 	manageredgedata "github.com/vincent-wuhan/opskeeper/core/manager/data/edge/store"
 	managertopologydata "github.com/vincent-wuhan/opskeeper/core/manager/data/topology/store"
 	managermodelalert "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
+	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigcoding"
@@ -136,6 +137,7 @@ import (
 	managersettingdata "github.com/vincent-wuhan/opskeeper/core/domains/data/setting/store"
 	settingmodel "github.com/vincent-wuhan/opskeeper/core/domains/model/setting"
 	aiopsinvestigator "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/investigator"
+	aiopsdumpsink "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/dumpsink"
 	managerbizaiopsmentions "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/mentions"
 	aiopstoolsbase "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	aiopstoolsdec "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
@@ -1065,22 +1067,37 @@ func main() {
 	// an audit feature that silently degrades to "no dumps" on a missed
 	// flag is preferable to one that silently starts capturing.
 	if dumpOn := settingSvc.AgentCallDumpEnabled(rootCtx); dumpOn {
+		// The dump sink is built only when the flag is on at boot, on the
+		// same asymmetry as the hook install below: a boot with the flag
+		// off never constructs a writer goroutine, a queue, or a repo —
+		// the default path grows nothing. Flipping to off at runtime
+		// stops *capture* (the hook re-checks) but the writer and its
+		// hourly sweeper stay alive so queued dumps still flush and
+		// already-stored rows still age out on TTL (design D3: 关闭开关
+		// 时已落数据按 TTL 自然过期). The write itself is async —
+		// Capture enqueues and returns, because the hook runs inside
+		// RoundTrip and any synchronous write would put its latency on
+		// every LLM call. See biz/aiops/dumpsink for the queue/drop
+		// policy.
+		dumpSink := aiopsdumpsink.New(manageraiopsdata.NewDumpSinkRepo(db), aiopsdumpsink.Config{}, log)
+		defer dumpSink.Close()
 		modelRegistryOpts = append(modelRegistryOpts, pigmodel.WithDumpHook(func(ctx context.Context, meta pigmodel.DumpMeta, payload []byte) {
 			// The flag is consulted inside the hook so a flip to off
 			// stops capture mid-flight, and so the hook body stays the
-			// one place that decides whether a payload is stored. The
-			// ai_call_dumps write path (tasks 3.x) lands with the
-			// integrator's storage slice; until then capture is armed
-			// and the payload is deliberately discarded — a dump that is
-			// dropped is a gap in the audit log, a dump written nowhere
-			// is a corruption of it.
+			// one place that decides whether a payload is stored.
 			if !settingSvc.AgentCallDumpEnabled(ctx) {
 				return
 			}
-			_ = meta
-			_ = payload
+			// Status is ok and duration unmeasured by construction: the
+			// hook fires inside RoundTrip, before the response exists,
+			// so nothing here can know the send's outcome or its
+			// latency. Claiming otherwise would be the dishonest zero
+			// the usage columns refuse to write — the columns stay NULL
+			// and the row attests only "these bytes were captured for
+			// this send".
+			dumpSink.Capture(ctx, meta, payload, aiopsmodel.DumpStatusOK, 0, false)
 		}))
-		log.Info("llm: ai call dump capture armed (admin flag on); storage lands with ai-session-audit tasks 3.x")
+		log.Info("llm: ai call dump capture armed (admin flag on); payloads persist to ai_call_dumps with 7-day TTL")
 	}
 	modelRegistry := pigmodel.NewRegistry(
 		llmpig.SettingsSource(llmSettingsResolver),
@@ -2448,6 +2465,16 @@ func main() {
 	// own Mention type to keep the agent package dep-light; an adapter
 	// shuttles between the two shapes here at the wiring site.
 	aiopsAgent.SetMentionResolver(mentionResolverAdapter{inner: mentionSearcher})
+	// ai-session-audit (tasks 3.1/3.2 integration): the trace read
+	// surface auto-wired through NewHandler's TraceService check needs
+	// its dump seam filled in — the reader (storage wave, SINK) and the
+	// live flag provider (settings). Both nil-safe: unwired reads as
+	// flag-off, the dump endpoint 404s, trace capabilities report
+	// dump_enabled=false. The flag provider re-reads the setting per
+	// request so an admin flip takes effect without a restart, matching
+	// the hook-side re-check on the capture path.
+	aiopsSvc.SetDumpReader(managersvcaiops.NewServiceDumpReader(manageraiopsdata.NewCallDumpRepo(db)))
+	aiopsSvc.SetDumpFlagProvider(settingSvc.AgentCallDumpEnabled)
 	// Mirror the same wiring on the new graph kernel runtime when it
 	// was successfully constructed. Same searcher, two adapter shapes
 	// — see the type definitions at the bottom of this file.
@@ -4271,6 +4298,37 @@ func main() {
 					return nil
 				case <-t.C:
 					prom.InvestigatorInflight.Set(float64(rcaInvConcrete.InflightCount()))
+				}
+			}
+		})
+	}
+
+	// ai_call_dumps TTL sweeper (ai-session-audit D3, task 2.5): deletes
+	// dump rows whose expires_at has passed. Hourly cadence — a 7-day TTL
+	// leaves hours of slack between sweeps, so rows die at most ~1h past
+	// their deadline and the sweep itself is one indexed range delete.
+	// Runs unconditionally rather than only when the capture flag is on:
+	// rows outlive a runtime flag flip by design (关掉开关后已落数据按
+	// TTL 自然过期), so the sweeper must outlive the flag too or the
+	// last captured payloads would persist forever. A fresh boot with
+	// the flag off simply finds an empty table and deletes nothing.
+	// dbx-backed delete through the dumpsink repo, same connection pool
+	// as every aiops table.
+	{
+		dumpSweeper := aiopsdumpsink.NewSweeper(manageraiopsdata.NewDumpSinkRepo(db), log.With(slog.String("comp", "ai-dumpsink")))
+		eg.Go(func() error {
+			// One sweep at boot: rows left behind by a previous process
+			// (crash, or a flag flipped off then a restart) should not
+			// wait an hour to start dying.
+			dumpSweeper.Sweep(egCtx)
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-egCtx.Done():
+					return nil
+				case <-t.C:
+					dumpSweeper.Sweep(egCtx)
 				}
 			}
 		})

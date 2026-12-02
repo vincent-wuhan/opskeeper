@@ -55,6 +55,20 @@ type AIOpsService interface {
 	UsageToday(ctx context.Context) (*biz.DailyUsage, error)
 }
 
+// TraceService is the ai-session-audit read surface (tasks 3.1/3.2):
+// the session timeline and the admin-only raw-payload dump. Declared
+// separately from AIOpsService so the two contracts can evolve — and
+// be faked — independently. *svc.Service satisfies it structurally.
+type TraceService interface {
+	// SessionTrace returns the audit timeline (turns + aggregates +
+	// children + capabilities) after enforcing session ownership.
+	SessionTrace(ctx context.Context, caller svc.Caller, sessionID string) (*svc.Trace, error)
+	// ReadCallDump enforces the three gates (session visibility, admin,
+	// flag + seam wired) and returns the raw wire payload view. Every
+	// closed gate answers ErrNotFound — 404 without existence leak.
+	ReadCallDump(ctx context.Context, caller svc.Caller, sessionID, messageID string) (*svc.DumpView, error)
+}
+
 // MentionSearcher is the narrow biz contract for @-mention search. Optional —
 // when nil the /v1/aiops/mentions/search route is registered but always
 // returns an empty list (the SPA still gets a 200, the popover just sits
@@ -100,6 +114,11 @@ type Handler struct {
 	agents     AgentLister
 	userAgents UserAgentManager
 	llmClient  pigmodel.Completer // for /v1/aiops/query-translate; nil = endpoint 503
+	// traceSvc is the ai-session-audit read surface (see TraceService).
+	// In production it is the same *svc.Service as svc; nil = the trace
+	// routes answer 501 Not Implemented (deployment built against an
+	// older service that predates the audit wave).
+	traceSvc TraceService
 	// patterns is the crystalliser's promotion surface; nil = the crystallised
 	// routes answer 503. See crystallized.go and SetPatterns.
 	patterns PatternReader
@@ -122,7 +141,22 @@ type Handler struct {
 
 // NewHandler builds the handler. mentions / catalog may be nil; see
 // the matching contracts above for graceful-degradation behaviour.
-func NewHandler(s AIOpsService) *Handler { return &Handler{svc: s} }
+// When the AIOpsService also implements TraceService (the production
+// *svc.Service does), the trace surface is wired automatically; a
+// service that predates the audit wave leaves traceSvc nil and the
+// trace routes answer 501.
+func NewHandler(s AIOpsService) *Handler {
+	h := &Handler{svc: s}
+	if t, ok := s.(TraceService); ok {
+		h.traceSvc = t
+	}
+	return h
+}
+
+// SetTraceService overrides the trace read surface. Used by tests to
+// inject an independent fake; nil clears the wiring (the trace routes
+// then answer 501).
+func (h *Handler) SetTraceService(t TraceService) { h.traceSvc = t }
 
 // SetMentionSearcher wires the @-mention search backend post-construction.
 // Nil is allowed (clears the wiring).
@@ -154,6 +188,12 @@ func (h *Handler) Register(r chi.Router) {
 	r.Post("/v1/chat/sessions/{id}/messages/stream", h.postMessageStream)
 	r.Post("/v1/chat/sessions/{id}/stop", h.stopSession)
 	r.Get("/v1/chat/sessions/{id}/messages", h.listMessages)
+	// ai-session-audit (tasks 3.1/3.2): the session audit timeline and
+	// the admin-only raw-payload dump. Handlers live in trace.go; the
+	// routes hang off the same session family so ownership semantics
+	// (404 for non-owners) match the endpoints above.
+	r.Get("/v1/chat/sessions/{id}/trace", h.sessionTrace)
+	r.Get("/v1/chat/sessions/{id}/trace/dumps/{message_id}", h.sessionTraceDump)
 	r.Delete("/v1/chat/sessions/{id}", h.closeSession)
 	r.Patch("/v1/chat/sessions/{id}", h.renameSession)
 	r.Get("/v1/usage/today", h.usageToday)

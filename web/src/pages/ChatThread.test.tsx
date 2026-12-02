@@ -78,3 +78,11 @@ describe('ChatThreadPage 上下文面板接线', () => {
     });
   });
 });
+
+describe('ChatThreadPage 审计视图入口（ai-session-audit 4.2）', () => {
+  it('页头渲染指向 /chat/:sessionId/trace 的入口链接', async () => {
+    renderAt('/chat/s1');
+    const link = await screen.findByRole('link', { name: /审计视图/ });
+    expect(link).toHaveAttribute('href', '/chat/s1/trace');
+  });
+});

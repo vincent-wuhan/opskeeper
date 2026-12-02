@@ -194,6 +194,18 @@ type Service struct {
 	// fanout 是可选的 wsfanout 协调器。nil 时退化为单副本行为（不破坏现有行为）。
 	// 通过 WithFanout 注入，平台底座 HA 启用后由 main.go 装配。
 	fanout Fanout
+
+	// dumpReader / dumpEnabled are the ai-session-audit dump read seam
+	// (trace_dump_seam.go). Both nil-safe: unwired reads as "flag off" —
+	// the trace endpoint reports capabilities.dump_enabled=false and the
+	// dump endpoint 404s. Wired post-construction via SetDumpReader /
+	// SetDumpFlagProvider from cmd/opskeeper (that file is owned by the
+	// integration wave; the setters carry a wiring note each).
+	dumpReader DumpReader
+	// dumpEnabled reads the ai_call_dump_enabled setting live per
+	// request (same provider pattern as chatruntime's AgentWriteEnabled
+	// field). nil = flag off.
+	dumpEnabled func(ctx context.Context) bool
 }
 
 // RuntimeHandler is the narrow contract the service depends on for the

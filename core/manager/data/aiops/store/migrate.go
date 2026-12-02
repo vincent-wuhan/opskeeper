@@ -28,6 +28,11 @@ import (
 // translations so repeated questions skip the LLM round-trip. See
 // model.QueryTemplate for the LRU thresholds and tenant-scoping.
 //
+// ai_call_dumps (ai-session-audit D3 / tasks 2.2) holds captured LLM
+// wire payloads behind the admin-only capture flag. See
+// model.CallDump for the inline-1MB / truncated-metadata size policy
+// and the TTL column the hourly sweeper deletes on.
+//
 // Per-call audit columns (ai-session-audit D1: cache_read_tokens,
 // cache_write_tokens, reported_total_tokens, cost_usd, duration_ms,
 // request_id) ride the same AutoMigrate on model.Message. Adding
@@ -42,5 +47,6 @@ func Migrate(db *gorm.DB) error {
 		&model.MutatingProposal{},
 		&model.UserAgent{},
 		&model.QueryTemplate{},
+		&model.CallDump{},
 	)
 }
