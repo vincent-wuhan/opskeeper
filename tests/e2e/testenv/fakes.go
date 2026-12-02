@@ -624,6 +624,62 @@ func (f *FakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(reply.Body))
 }
 
+// ─── Fake failing webhook ───────────────────────────────────────────────
+//
+// The negative twin of FakeSlack: every POST is answered with 500 so
+// tests can drive the delivery-failure paths — the channel test-button's
+// error report (G2) and the retry worker's backoff-exhaustion chain
+// (G7). It records every request like FakeSlack does; the bodies are
+// captured because the assert "the retry worker really re-sent over
+// HTTP N times" is strongest when the payloads are there to look at.
+
+type FakeFailingHook struct {
+	server *httptest.Server
+
+	mu     sync.Mutex
+	count  int
+	bodies []map[string]any
+}
+
+func NewFakeFailingHook() *FakeFailingHook {
+	f := &FakeFailingHook{}
+	f.server = httptest.NewServer(http.HandlerFunc(f.handle))
+	return f
+}
+
+// URL is the endpoint to store in a notification_channels row.
+func (f *FakeFailingHook) URL() string { return f.server.URL }
+
+func (f *FakeFailingHook) Close() { f.server.Close() }
+
+// Count returns how many POSTs the hook has taken — i.e. how many real
+// HTTP delivery attempts the manager made against it.
+func (f *FakeFailingHook) Count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count
+}
+
+// Bodies returns a snapshot of every POST body received, in order.
+func (f *FakeFailingHook) Bodies() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]map[string]any, len(f.bodies))
+	copy(out, f.bodies)
+	return out
+}
+
+func (f *FakeFailingHook) handle(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.count++
+	f.bodies = append(f.bodies, body)
+	f.mu.Unlock()
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte("fake e2e hook: internal error"))
+}
+
 // ─── Fake Telegram Bot API ─────────────────────────────────────────────
 //
 // Serves /bot<TOKEN>/getUpdates + /bot<TOKEN>/sendMessage + /editMessageText.

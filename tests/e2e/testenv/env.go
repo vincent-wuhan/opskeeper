@@ -61,6 +61,15 @@ type Env struct {
 	slack    *FakeSlack
 	telegram *FakeTelegram
 	prom     *FakeProm
+	failhook *FakeFailingHook
+
+	// Raw DB handle over the shared MySQL container, opened lazily on
+	// first DB() call. Tests that must observe or time-shift manager
+	// state the HTTP API doesn't expose (notification_deliveries rows,
+	// alert_events) use it; everything else stays on the HTTP surface.
+	dbOnce sync.Once
+	db     *sql.DB
+	dbErr  error
 
 	// AdminEmail / AdminPassword are the bootstrap credentials this
 	// manager was started with. Tests use these for Login() and to
@@ -114,6 +123,7 @@ func Start(t *testing.T, opts ...Option) *Env {
 		slack:    NewFakeSlack(),
 		telegram: NewFakeTelegram(),
 		prom:     NewFakeProm(),
+		failhook: NewFakeFailingHook(),
 		// AdminEmail / AdminPassword are shared across every Start within
 		// a `go test` invocation: BootstrapAdmin only seeds the first
 		// time (subsequent Starts see users>0 and skip), so the password
@@ -244,6 +254,12 @@ func (e *Env) Stop() {
 		if e.prom != nil {
 			e.prom.Close()
 		}
+		if e.failhook != nil {
+			e.failhook.Close()
+		}
+		if e.db != nil {
+			_ = e.db.Close()
+		}
 	})
 }
 
@@ -264,7 +280,21 @@ func (e *Env) FakeLLM() *FakeLLM           { return e.llm }
 func (e *Env) FakeSlack() *FakeSlack       { return e.slack }
 func (e *Env) FakeTelegram() *FakeTelegram { return e.telegram }
 func (e *Env) FakeProm() *FakeProm         { return e.prom }
+func (e *Env) FailHook() *FakeFailingHook  { return e.failhook }
 func (e *Env) BaseURL() string             { return e.httpBase }
+
+// DB returns a raw handle to the shared e2e MySQL schema, for tests that
+// must observe (or time-shift) manager state the HTTP API doesn't expose
+// — e.g. notification_deliveries rows whose retry backoff is computed
+// from finished_at, or alert_events written by background workers. The
+// handle is lazily opened once per Env and closed on Stop. Prefer the
+// HTTP surface for everything an endpoint already answers.
+func (e *Env) DB() (*sql.DB, error) {
+	e.dbOnce.Do(func() {
+		e.db, e.dbErr = sql.Open("mysql", e.DSN())
+	})
+	return e.db, e.dbErr
+}
 
 // DSN returns the MySQL DSN this manager was started with — the same
 // shared container the manager writes to. Tests that need to read tables
