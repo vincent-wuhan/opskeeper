@@ -45,6 +45,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	cache    map[domain.ProviderID]ai.Provider
 	observer CallObserver
+	dumpHook DumpHook
 }
 
 // CallObserver is told about every provider invocation the registry makes,
@@ -65,6 +66,25 @@ type RegistryOption func(*Registry)
 // WithCallObserver installs the observer Complete reports through.
 func WithCallObserver(fn CallObserver) RegistryOption {
 	return func(r *Registry) { r.observer = fn }
+}
+
+// WithDumpHook installs the wire-payload capture hook the ai-session-audit
+// change reads from.
+//
+// The style is WithCallObserver's on purpose: a registry-level observation
+// seam that the host opts into at construction, nil in every deployment
+// that does not want it. Where the observer sees the call's outcome, the
+// dump hook sees the call's request — the exact bytes the provider is
+// about to receive, captured one RoundTrip below the adapters. See
+// dump.go for why the capture point is a caller-owned HTTP client and what
+// it costs the call when hook is nil (nothing: the client and the wrapper
+// are not built).
+//
+// Default off. Enabling it is an operator decision — the captured payload
+// carries full prompt text — and the flag that turns it on lives above
+// this layer; the hook itself only ever sees calls the host let through.
+func WithDumpHook(hook DumpHook) RegistryOption {
+	return func(r *Registry) { r.dumpHook = hook }
 }
 
 // NewRegistry returns a Registry over src. src must be non-nil.
@@ -176,6 +196,20 @@ func (r *Registry) Model(ctx context.Context, sel domain.ModelSelection) (*ai.Mo
 		// user or tenant identifier: providers use it to key their prompt
 		// cache and it is echoed on the wire.
 		SessionID: string(id),
+	}
+	// The dump hook is installed here, on the returned options, rather than
+	// inside each call: the agent kernel snapshots these options at turn
+	// start (kernel.streamFnWith) and merges only the fields it computes,
+	// so an option set here is observed by every provider round trip of
+	// every turn this registry serves, with no per-call wiring in the
+	// kernel. dumpClient wraps rather than replaces the caller's client if
+	// one is already set — the hook composes with any Fetch a future
+	// caller brings.
+	if r.dumpHook != nil {
+		opts.Fetch = dumpClient(opts.Fetch, r.dumpHook, DumpMeta{
+			Provider: string(id),
+			Model:    slug,
+		})
 	}
 	if lvl := sel.ThinkingLevel; lvl != "" {
 		if parsed, ok := parseThinkingLevel(lvl); ok {

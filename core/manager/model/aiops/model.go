@@ -112,7 +112,30 @@ type Message struct {
 	Model            *string `gorm:"size:64"`
 	PromptTokens     *int    `gorm:"column:prompt_tokens"`
 	CompletionTokens *int    `gorm:"column:completion_tokens"`
-	CreatedAt        time.Time
+
+	// Per-call audit columns (ai-session-audit D1). One assistant row is
+	// one LLM call, so the call's own accounting lives on the row rather
+	// than a join table. Every column is nullable and NULL reads as "not
+	// observed" — rows written before the columns existed, and turns where
+	// the provider reported nothing. Storing 0 instead would claim "cache
+	// saved nothing / cost nothing", which is a statement nobody made; the
+	// write path therefore leaves these NULL unless ObserveUsage reported
+	// a value, the same absent-vs-present choice the wire UsageFrame makes
+	// with omitempty (core/wire/events.go). Values MUST come from
+	// pigmodel.UsageOf — never re-derived by the caller — or the stored
+	// row and the live frame drift apart.
+	//
+	// RequestID is the provider's request id (PiG's
+	// AssistantMessage.ResponseID, read through pigmodel.ReplyRequestID).
+	// NULL = provider gave none or the row predates the column; the value
+	// itself is never guessed.
+	CacheReadTokens     *int     `gorm:"column:cache_read_tokens"`
+	CacheWriteTokens    *int     `gorm:"column:cache_write_tokens"`
+	ReportedTotalTokens *int     `gorm:"column:reported_total_tokens"`
+	CostUSD             *float64 `gorm:"column:cost_usd"`
+	DurationMs          *int64   `gorm:"column:duration_ms"`
+	RequestID           *string  `gorm:"size:128;column:request_id"`
+	CreatedAt           time.Time
 
 	// ToolCalls is the set of chat_tool_calls rows attached to this
 	// message. Populated by SessionRepo.ListMessages so the agent's

@@ -388,6 +388,12 @@ func (a *Agent) runInternal(ctx context.Context, sessionID string, userID uint64
 	}
 
 	for i := 0; i < a.cfg.MaxIterations; i++ {
+		// Per-turn wall clock starts at the call, not at the loop head, so
+		// schema rendering above is not billed to the model round-trip.
+		// Same aperture as loop/llm_caller.go's LatencyMs: call start ->
+		// reply settled. Settled means returned (the reply is fully read by
+		// then), not streamed-out.
+		callStart := time.Now()
 		resp, err := a.llm.Complete(ctx, pigmodel.Request{
 			Selection: domain.ModelSelection{
 				Provider: domain.ProviderID(effectiveProvider),
@@ -407,7 +413,18 @@ func (a *Agent) runInternal(ctx context.Context, sessionID string, userID uint64
 			},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("agent: model completion: %w", err)
+			// Failure turns keep their timing (spec: "失败轮次也有耗时").
+			// The duration is reported through the returned error rather
+			// than persisted here: without a reply there is no assistant
+			// row to attach columns to, and inventing a role=assistant
+			// row with no content and no tool calls would hand
+			// buildMessages a replay-dead row (it drops assistant turns
+			// with neither text nor tool calls). The caller's error
+			// handler owns status="error"; the write path owns the
+			// success-path row. Wrapping keeps the caller's errors.Is
+			// chain intact.
+			return nil, fmt.Errorf("agent: model completion after %dms: %w",
+				time.Since(callStart).Milliseconds(), err)
 		}
 		totalUsage.Add(pigmodel.UsageOf(resp))
 
@@ -423,14 +440,40 @@ func (a *Agent) runInternal(ctx context.Context, sessionID string, userID uint64
 		pt := turnUsage.InputTokens
 		ct := turnUsage.OutputTokens
 		modelTag := effectiveModel
+		// requestID is the provider's own correlation id, read through the
+		// same accessor discipline as UsageOf above: pigmodel observed the
+		// settled reply, the caller does not re-derive one. Empty stays
+		// NULL (stringPtrIfSet below), so a provider that gave no id is
+		// recorded as "not observed" rather than as an empty string.
+		requestID := pigmodel.ReplyRequestID(resp)
+		// turnDurationMs is the row's own duration_ms, stamped before the
+		// persist (call start -> reply settled) so the audit number answers
+		// "how slow was the provider", not "how slow was provider + SQLite".
+		turnDurationMs := time.Since(callStart).Milliseconds()
+		// Cache and cost columns come from the same UsageOf fold that fed
+		// PromptTokens/CompletionTokens above and the live UsageFrame — one
+		// observation, three consumers. A column is left NULL when the
+		// provider reported nothing for that component: a stored 0 would
+		// read as an observed zero ("cache saved nothing / cost nothing"),
+		// and 0 is a billable answer for caching providers. ReportedTotal
+		// mirrors the fold: zero means the provider was silent about the
+		// total, per ports.TranscriptUsage's own semantics.
 		asstRow := &model.Message{
-			SessionID:        sess.ID,
-			Role:             model.RoleAssistant,
-			Content:          asstContentPtr,
-			Model:            stringPtrIfSet(modelTag),
-			PromptTokens:     &pt,
-			CompletionTokens: &ct,
-			CreatedAt:        time.Now().UTC(),
+			SessionID:           sess.ID,
+			Role:                model.RoleAssistant,
+			Content:             asstContentPtr,
+			Model:               stringPtrIfSet(modelTag),
+			PromptTokens:        &pt,
+			CompletionTokens:    &ct,
+			CacheReadTokens:     intPtrIfPositive(turnUsage.CacheReadTokens),
+			CacheWriteTokens:    intPtrIfPositive(turnUsage.CacheWriteTokens),
+			ReportedTotalTokens: intPtrIfPositive(turnUsage.ReportedTotal),
+			CostUSD:             floatPtrIfPositive(turnUsage.CostUSD),
+			DurationMs:          &turnDurationMs,
+			// D1: the provider's own id or NULL — a provider that gave
+			// none is "not observed", never an empty string.
+			RequestID: stringPtrIfSet(requestID),
+			CreatedAt: time.Now().UTC(),
 		}
 		if err := a.sessions.AppendMessage(ctx, asstRow); err != nil {
 			return nil, fmt.Errorf("agent: persist assistant msg: %w", err)
@@ -886,6 +929,32 @@ func stringPtrIfSet(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// intPtrIfPositive returns &v for v > 0, otherwise nil.
+//
+// The nullable audit columns distinguish "provider reported nothing" (NULL)
+// from "provider reported zero" — and reported-zero is in practice
+// indistinguishable from not-reported, because a real cache read or a
+// provider-reported total is never 0 when it is present at all. Collapsing
+// both to NULL keeps the audit answer honest ("no data" instead of "0") for
+// rows where the provider was silent, and loses nothing: a 0 that is truly
+// observed behaves identically to NULL in every aggregation that matters.
+func intPtrIfPositive(v int) *int {
+	if v <= 0 {
+		return nil
+	}
+	return &v
+}
+
+// floatPtrIfPositive is intPtrIfPositive for cost columns. A zero cost is
+// stored as NULL rather than 0.0 so a turn whose price was never computed
+// cannot pose as a turn that was computed free.
+func floatPtrIfPositive(v float64) *float64 {
+	if v <= 0 {
+		return nil
+	}
+	return &v
 }
 
 // classifyToolOutcome decides the status + error + resultJSON triple to

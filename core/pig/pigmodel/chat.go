@@ -376,6 +376,32 @@ func ReplyUsage(msg *ai.AssistantMessage) ai.Usage {
 	return msg.ObserveUsage()
 }
 
+// ReplyRequestID is the provider's own request/response id for the call
+// that produced this reply, or "" when the provider gave none.
+//
+// It is the audit path's correlation handle (design D1: chat_messages.
+// request_id): a support ticket against a provider names this id, and a
+// turn whose row carries the same id can be matched against the provider's
+// own logs without guessing. The field is populated by the adapters
+// themselves — the OpenAI-compatible stream reads the chunk "id", the
+// Anthropic stream reads message_start's "message.id", the Gemini stream
+// reads the SSE envelope's "responseId" — and this accessor reads exactly
+// what the provider reported, never deriving one. PiG also surfaces
+// per-response HTTP headers through StreamOptions.OnResponse, but no
+// provider OpsKeeper registers declares x-request-id in a form its stream
+// parsing carries through, so an empty string here means "the provider did
+// not give one", not "we forgot to look".
+//
+// The accessor rather than a raw field read is the same call as
+// ReplyUsage: the id's home on the message type is PiG's to move, and one
+// function here keeps that move a one-module change.
+func ReplyRequestID(msg *ai.AssistantMessage) string {
+	if msg == nil {
+		return ""
+	}
+	return msg.ResponseID
+}
+
 // UsageOf folds a settled reply into the stored-ledger shape.
 //
 // It is the ai-side twin of pigagent.UsageOf, and the two cannot be one

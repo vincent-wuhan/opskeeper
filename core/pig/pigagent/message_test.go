@@ -109,6 +109,32 @@ func TestToPortsMessageDropsAnEmptyAssistantTurn(t *testing.T) {
 	}
 }
 
+func TestToPortsMessageAssistantCarriesRequestID(t *testing.T) {
+	// The provider's request id rides the same conversion Model and Usage
+	// do: dropped here, the audit column stays NULL no matter what the
+	// adapter reported, and a support ticket has nothing to quote.
+	got := toPortsMessage(agent.AgentMessage{Assistant: &agent.AssistantMessage{
+		Role:       "assistant",
+		Content:    []ai.AssistantContentBlock{ai.TextContent{Text: "done"}},
+		ResponseID: "chatcmpl-req-42",
+	}}, "gpt-5")
+	if got.RequestID != "chatcmpl-req-42" {
+		t.Fatalf("RequestID = %q, want the provider's own id", got.RequestID)
+	}
+}
+
+func TestToPortsMessageRequestIDEmptyWhenAbsent(t *testing.T) {
+	// An id the provider never sent must stay empty (stored NULL), never
+	// become a derived stand-in.
+	got := toPortsMessage(agent.AgentMessage{Assistant: &agent.AssistantMessage{
+		Role:    "assistant",
+		Content: []ai.AssistantContentBlock{ai.TextContent{Text: "done"}},
+	}}, "gpt-5")
+	if got.RequestID != "" {
+		t.Fatalf("RequestID = %q, want empty when the provider gave none", got.RequestID)
+	}
+}
+
 func TestToPortsMessageDropsAnUnrecognisedMessage(t *testing.T) {
 	if got := toPortsMessage(agent.AgentMessage{}, ""); got.Role != "" {
 		t.Fatalf("expected a dropped message, got %+v", got)

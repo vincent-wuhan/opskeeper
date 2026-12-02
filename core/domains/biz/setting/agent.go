@@ -23,3 +23,19 @@ func (s *Service) AgentWriteEnabled(ctx context.Context) bool {
 	}
 	return v == "true"
 }
+
+// AgentCallDumpEnabled reports whether raw LLM wire payloads are captured
+// to ai_call_dumps (ai-session-audit D3).
+//
+// Default is DISABLED and the error path resolves to disabled, same
+// fail-safe shape as AgentWriteEnabled — but with a stricter contract,
+// because the thing being gated is capture rather than capability: off
+// means no row is ever written AND nothing already stored is readable (the
+// dump API checks the same flag). Only the literal "true" enables.
+func (s *Service) AgentCallDumpEnabled(ctx context.Context) bool {
+	v, found, err := s.Get(ctx, model.CategoryAgent, model.KeyAgentCallDumpEnabled)
+	if err != nil || !found {
+		return false
+	}
+	return v == "true"
+}

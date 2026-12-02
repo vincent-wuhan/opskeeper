@@ -1051,9 +1051,40 @@ func main() {
 	// the manager has a /metrics endpoint. It is also the only layer that
 	// knows the provider id and model id -- those are the output of
 	// resolution -- so this is the first place the numbers exist.
+	var modelRegistryOpts []pigmodel.RegistryOption
+	modelRegistryOpts = append(modelRegistryOpts, pigmodel.WithCallObserver(prom.ObserveLLMCall))
+	// The dump hook is installed only when the admin flag is on at boot.
+	// The flag is re-read per turn through the hook itself, so flipping the
+	// setting takes effect on the next LLM call without a restart — but the
+	// wrapper client is only built when the hook was installed at
+	// construction, so a boot with the flag off runs the byte-identical
+	// no-hook path the spec pins ("默认不捕获"). A restart is therefore
+	// needed to START capturing after a flag flip from off, while turning
+	// capture off takes effect immediately. That asymmetry is deliberate:
+	// the default path must not grow a transport layer it never uses, and
+	// an audit feature that silently degrades to "no dumps" on a missed
+	// flag is preferable to one that silently starts capturing.
+	if dumpOn := settingSvc.AgentCallDumpEnabled(rootCtx); dumpOn {
+		modelRegistryOpts = append(modelRegistryOpts, pigmodel.WithDumpHook(func(ctx context.Context, meta pigmodel.DumpMeta, payload []byte) {
+			// The flag is consulted inside the hook so a flip to off
+			// stops capture mid-flight, and so the hook body stays the
+			// one place that decides whether a payload is stored. The
+			// ai_call_dumps write path (tasks 3.x) lands with the
+			// integrator's storage slice; until then capture is armed
+			// and the payload is deliberately discarded — a dump that is
+			// dropped is a gap in the audit log, a dump written nowhere
+			// is a corruption of it.
+			if !settingSvc.AgentCallDumpEnabled(ctx) {
+				return
+			}
+			_ = meta
+			_ = payload
+		}))
+		log.Info("llm: ai call dump capture armed (admin flag on); storage lands with ai-session-audit tasks 3.x")
+	}
 	modelRegistry := pigmodel.NewRegistry(
 		llmpig.SettingsSource(llmSettingsResolver),
-		pigmodel.WithCallObserver(prom.ObserveLLMCall),
+		modelRegistryOpts...,
 	)
 	// Close the cached transports on the way out. Without this a rolling
 	// restart leaks one connection pool per provider until the process

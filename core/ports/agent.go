@@ -113,6 +113,18 @@ type AgentMessage struct {
 	// to show every turn as unattributed.
 	Model string
 	Usage *TranscriptUsage
+	// RequestID is the provider's own request id for the LLM call this
+	// assistant message answers — what the provider's chunk/envelope
+	// carried (OpenAI-compatible chunk "id", Anthropic message_start's
+	// message.id, Gemini's responseId), read off the settled reply. Empty
+	// means the provider gave none, and the stored column stays NULL: an
+	// invented id is worse than a missing one, because a support ticket
+	// matched against a guessed id looks up somebody else's request.
+	//
+	// Like Model and Usage it is ignored on every other role: a tool
+	// result answers a call the assistant row above it already carries,
+	// and a user message was never sent to a provider at all.
+	RequestID string
 }
 
 // AgentToolCall is one tool invocation an assistant asked for.

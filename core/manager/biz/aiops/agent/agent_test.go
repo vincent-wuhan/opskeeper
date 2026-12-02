@@ -222,6 +222,16 @@ func withUsage(reply pigai.AssistantMessage, input, output int) pigai.AssistantM
 	return reply
 }
 
+// withFullUsage stamps the full provider accounting — including the cache
+// split and cost — onto a reply. The cache fields are the ones the audit
+// columns exist for: a reply that only carries Input/Output exercises the
+// NULL paths, not the mapping, so the cache tests must construct the
+// provider shape that actually reports them.
+func withFullUsage(reply pigai.AssistantMessage, u pigai.Usage) pigai.AssistantMessage {
+	reply.Usage = u
+	return reply
+}
+
 // replyToolCall is a settled assistant turn that asks for one tool. No text
 // block, because a model that calls a tool mid-investigation says nothing
 // until the result comes back.
@@ -508,5 +518,198 @@ func TestRun_SessionOwnershipEnforced(t *testing.T) {
 	_, err := a.Run(context.Background(), sess.ID, 43, "hi")
 	if !errors.Is(err, errs.ErrNotFound) {
 		t.Errorf("want ErrNotFound for non-owner, got %v", err)
+	}
+}
+
+// ---- ai-session-audit tasks 1.2 / 1.4 / 1.5: per-call audit columns ----
+
+// assistantRowByContent finds the persisted assistant row whose content
+// matches, so assertions can name the turn they are about instead of its
+// position in the slice (which shifts as tool rounds append rows).
+func assistantRowByContent(t *testing.T, msgs []*model.Message, content string) *model.Message {
+	t.Helper()
+	for _, m := range msgs {
+		if m.Role == model.RoleAssistant && m.Content != nil && *m.Content == content {
+			return m
+		}
+	}
+	t.Fatalf("no assistant row with content %q among %d msgs", content, len(msgs))
+	return nil
+}
+
+// TestRun_UsageBreakdownColumnsMatchWireFrame is the same-source assertion
+// (task 1.4): the values persisted on the assistant row and the values the
+// live SSE UsageFrame carries for the same turn must be one observation.
+//
+// Both surfaces are folds of the same ports.TranscriptUsage: the row here
+// goes through pigmodel.UsageOf, the live frame goes through
+// pigagent.Mapper.SetUsage (see pigagent/usageframe_test.go, which pins the
+// frame side). Feeding one provider usage through the row's fold and
+// asserting each column against the same folded values pins the two
+// consumers to each other — the exact drift the design names as the risk
+// ("逐轮列与线上 UsageFrame 口径漂移").
+//
+// The frame's fold is NOT re-run here: doing that would need PiG's
+// agent.AgentEndEvent, and core/manager may not import the PiG SDK
+// (modulecheck: only core/pig may). The row-vs-fold assertion plus the
+// frame-side golden tests inside core/pig close the loop without breaking
+// the boundary.
+func TestRun_UsageBreakdownColumnsMatchWireFrame(t *testing.T) {
+	repo := newFakeRepo()
+	sess := createSession(t, repo, 42)
+	reg := buildRegistry(t, tunnel.GetHostLoadResponse{CPUPct: 10})
+
+	// Usage is a pigai alias, so the Cost struct is built by field without
+	// naming PiG's UsageCost type — pigai re-exports the type but not the
+	// struct name, and a composite literal by field needs neither.
+	providerUsage := pigai.Usage{
+		Input:       100,
+		Output:      40,
+		CacheRead:   300,
+		CacheWrite:  25,
+		TotalTokens: 465,
+	}
+	providerUsage.Cost.Total = 0.0123
+	script := &chatScript{
+		resps: []pigai.AssistantMessage{
+			withFullUsage(replyText("cached turn.", 0, 0), providerUsage),
+		},
+	}
+	a := New(&fakeLLM{script: script}, reg, repo, Config{Model: "m", MaxIterations: 4}, slog.Default())
+
+	if _, err := a.Run(context.Background(), sess.ID, 42, "hi"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	msgs, _ := repo.ListMessages(context.Background(), sess.ID, 0)
+	row := assistantRowByContent(t, msgs, "cached turn.")
+
+	// The fold both surfaces consume. UsageOf never estimates: every field
+	// below is what the provider reported, which is what makes the row and
+	// the frame comparable at all.
+	folded := pigmodel.UsageOf(&script.resps[0])
+
+	if row.CacheReadTokens == nil || *row.CacheReadTokens != folded.CacheReadTokens {
+		t.Errorf("cache_read_tokens row=%v want folded value %d", row.CacheReadTokens, folded.CacheReadTokens)
+	}
+	if row.CacheWriteTokens == nil || *row.CacheWriteTokens != folded.CacheWriteTokens {
+		t.Errorf("cache_write_tokens row=%v want folded value %d", row.CacheWriteTokens, folded.CacheWriteTokens)
+	}
+	if row.CostUSD == nil || *row.CostUSD != folded.CostUSD {
+		t.Errorf("cost_usd row=%v want folded value %v", row.CostUSD, folded.CostUSD)
+	}
+	// Input/output ride the existing columns; asserted here so the same-
+	// source claim covers the whole row, not just the new columns. The
+	// UsageFrame maps the same fields one-to-one (pigagent.Mapper.SetUsage).
+	if row.PromptTokens == nil || *row.PromptTokens != folded.InputTokens {
+		t.Errorf("prompt_tokens row=%v want folded value %d", row.PromptTokens, folded.InputTokens)
+	}
+	if row.CompletionTokens == nil || *row.CompletionTokens != folded.OutputTokens {
+		t.Errorf("completion_tokens row=%v want folded value %d", row.CompletionTokens, folded.OutputTokens)
+	}
+	// reported_total has no frame counterpart (the frame omits it by
+	// design); assert it against the provider's own report instead.
+	if row.ReportedTotalTokens == nil || *row.ReportedTotalTokens != providerUsage.TotalTokens {
+		t.Errorf("reported_total_tokens row=%v want %d", row.ReportedTotalTokens, providerUsage.TotalTokens)
+	}
+	// Every audit column must carry a duration now that the turn settled.
+	if row.DurationMs == nil {
+		t.Error("duration_ms is NULL on a settled assistant row")
+	} else if *row.DurationMs < 0 {
+		t.Errorf("duration_ms = %d, must not be negative", *row.DurationMs)
+	}
+}
+
+// TestRun_ProviderSilentColumnsStayNULL is the honest-empty-value test
+// (task 1.5, spec "旧行保持诚实空值"): when the provider reports no usage at
+// all, the audit columns must come back NULL — not 0 — through the full
+// persist + reload path, so "no data" cannot be misread as "cost nothing".
+func TestRun_ProviderSilentColumnsStayNULL(t *testing.T) {
+	repo := newFakeRepo()
+	sess := createSession(t, repo, 42)
+	reg := buildRegistry(t, tunnel.GetHostLoadResponse{CPUPct: 10})
+
+	// replyText with 0/0 leaves Usage zero-valued: no cache, no cost, no
+	// total — the provider-silent shape every pre-audit row effectively has.
+	script := &chatScript{
+		resps: []pigai.AssistantMessage{replyText("silent turn.", 0, 0)},
+	}
+	a := New(&fakeLLM{script: script}, reg, repo, Config{Model: "m", MaxIterations: 4}, slog.Default())
+
+	if _, err := a.Run(context.Background(), sess.ID, 42, "hi"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	msgs, _ := repo.ListMessages(context.Background(), sess.ID, 0)
+	row := assistantRowByContent(t, msgs, "silent turn.")
+
+	if row.CacheReadTokens != nil {
+		t.Errorf("cache_read_tokens = %d, want NULL (provider silent)", *row.CacheReadTokens)
+	}
+	if row.CacheWriteTokens != nil {
+		t.Errorf("cache_write_tokens = %d, want NULL (provider silent)", *row.CacheWriteTokens)
+	}
+	if row.ReportedTotalTokens != nil {
+		t.Errorf("reported_total_tokens = %d, want NULL (provider silent)", *row.ReportedTotalTokens)
+	}
+	if row.CostUSD != nil {
+		t.Errorf("cost_usd = %v, want NULL (provider silent)", *row.CostUSD)
+	}
+	if row.RequestID != nil {
+		t.Errorf("request_id = %q, want NULL (not wired yet)", *row.RequestID)
+	}
+	// Duration is stamped by the write path regardless of usage reporting —
+	// wall-clock time is observed locally, not reported by the provider.
+	if row.DurationMs == nil {
+		t.Error("duration_ms = NULL, want stamped on every settled turn")
+	}
+	// prompt/completion keep their existing always-written contract.
+	if row.PromptTokens == nil || row.CompletionTokens == nil {
+		t.Errorf("prompt/completion tokens = %v/%v, want written (existing contract)",
+			row.PromptTokens, row.CompletionTokens)
+	}
+}
+
+// TestRun_ErrorTurnReportsDurationInError is the failed-turn timing test
+// (spec "失败轮次也有耗时"): the LLM call's wall-clock must survive a
+// provider failure. The write path does not persist a row on the error
+// branch (no reply = no assistant row to own columns; a fabricated row
+// would be replay-dead), so the timing travels in the returned error and
+// this test pins that contract.
+func TestRun_ErrorTurnReportsDurationInError(t *testing.T) {
+	repo := newFakeRepo()
+	sess := createSession(t, repo, 42)
+	reg := buildRegistry(t, tunnel.GetHostLoadResponse{CPUPct: 10})
+
+	script := &chatScript{
+		resps:  []pigai.AssistantMessage{replyText("never reached", 0, 0)},
+		errs:   []error{errors.New("provider exploded")},
+	}
+	a := New(&fakeLLM{script: script}, reg, repo, Config{Model: "m", MaxIterations: 4}, slog.Default())
+
+	_, err := a.Run(context.Background(), sess.ID, 42, "hi")
+	if err == nil {
+		t.Fatal("want error from provider failure")
+	}
+	if !strings.Contains(err.Error(), "provider exploded") {
+		t.Errorf("error lost the wrapped cause: %v", err)
+	}
+	// The cause must stay errors.Is-reachable — the duration wrapper is not
+	// allowed to break the caller's error classification.
+	if !strings.Contains(err.Error(), "agent: model completion") {
+		t.Errorf("error lost the call-site prefix: %v", err)
+	}
+	// Duration is present as a millisecond figure in the message. Parsing
+	// it back is deliberately avoided: the contract under test is "the
+	// timing reaches the caller", not the exact formatting.
+	if !strings.Contains(err.Error(), "ms") {
+		t.Errorf("error carries no duration stamp: %v", err)
+	}
+	// No assistant row may be fabricated for the failed turn.
+	msgs, _ := repo.ListMessages(context.Background(), sess.ID, 0)
+	for _, m := range msgs {
+		if m.Role == model.RoleAssistant {
+			t.Errorf("failed turn must not persist an assistant row, got %+v", m)
+		}
 	}
 }

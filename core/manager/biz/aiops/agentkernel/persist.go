@@ -157,6 +157,13 @@ func (p *Persister) Persist(ctx context.Context, sessionID string, msg ports.Age
 		if m := firstNonEmpty(msg.Model, p.deps.Model); m != "" {
 			row.Model = &m
 		}
+		// RequestID is the provider's own id, read off the settled reply by
+		// the kernel (pigagent.toPortsMessage). Empty stays NULL: a provider
+		// that gave no id is recorded as "not observed", and an empty string
+		// in the column would read as an id nobody can query.
+		if msg.RequestID != "" {
+			row.RequestID = &msg.RequestID
+		}
 		if msg.Usage != nil {
 			in, out := msg.Usage.InputTokens, msg.Usage.OutputTokens
 			row.PromptTokens = &in

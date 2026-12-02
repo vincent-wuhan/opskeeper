@@ -44,7 +44,7 @@ func toPortsMessage(msg agent.AgentMessage, model string) ports.AgentMessage {
 	case msg.System != nil:
 		return ports.AgentMessage{Role: "system", Content: systemContentText(msg.System.Content)}
 	case msg.Assistant != nil:
-		out := ports.AgentMessage{Role: "assistant", Model: model}
+		out := ports.AgentMessage{Role: "assistant", Model: model, RequestID: msg.Assistant.ResponseID}
 		var text string
 		for _, block := range msg.Assistant.Content {
 			switch b := block.(type) {
