@@ -30,7 +30,11 @@ func TestRetryWorkerSucceedsOnRecover(t *testing.T) {
 	if err := repo.CreateIncident(context.Background(), incident); err != nil {
 		t.Fatalf("seed incident: %v", err)
 	}
-	repo.channels["log"] = &model.Channel{ID: 7, Name: "log", ChannelType: model.ChannelTypeWebhook, Enabled: true}
+	// Endpoint config required: the post-fix dispatch builds the typed
+	// sender from ChannelType + ConfigJSON, exactly like a UI-created
+	// webhook channel would carry.
+	repo.channels["log"] = &model.Channel{ID: 7, Name: "log", ChannelType: model.ChannelTypeWebhook, Enabled: true,
+		ConfigJSON: `{"endpoint":"http://log-fake.internal/hook"}`}
 	finished := now.Add(-5 * time.Minute)
 	failedAt := now.Add(-5 * time.Minute)
 	repo.deliveries = append(repo.deliveries, &model.Delivery{
@@ -84,7 +88,11 @@ func TestRetryWorkerHonorsBackoff(t *testing.T) {
 		DedupeKey: "host:7:cpu_high",
 	}
 	_ = repo.CreateIncident(context.Background(), incident)
-	repo.channels["log"] = &model.Channel{ID: 7, Name: "log", ChannelType: model.ChannelTypeWebhook, Enabled: true}
+	// Endpoint config required: the post-fix dispatch builds the typed
+	// sender from ChannelType + ConfigJSON, exactly like a UI-created
+	// webhook channel would carry.
+	repo.channels["log"] = &model.Channel{ID: 7, Name: "log", ChannelType: model.ChannelTypeWebhook, Enabled: true,
+		ConfigJSON: `{"endpoint":"http://log-fake.internal/hook"}`}
 	finished := now.Add(-30 * time.Second)
 	failedAt := now.Add(-30 * time.Second)
 	repo.deliveries = append(repo.deliveries, &model.Delivery{
