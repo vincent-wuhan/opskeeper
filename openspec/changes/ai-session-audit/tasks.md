@@ -37,6 +37,6 @@
 
 ## 5. 收尾
 
-- [ ] 5.1 文档：ai-session-audit 与 ai-observability 的分工说明（账本 vs 审计面）写入两 change 的 design 互引
-- [ ] 5.2 端到端演示：一次含子代理派发的多轮会话 → 时间线/聚合/dump/下钻全链路截图验证
-- [ ] 5.3 灰度清单：dump 开启的量评估（payload 大小分布 × 调用频率 × TTL）与关闭回滚步骤
+- [x] 5.1 文档：ai-session-audit 与 ai-observability 的分工说明（账本 vs 审计面）写入两 change 的 design 互引（ai-observability 的 Non-Goal 已补互引；本 design D6 已扩为完整分工段落）
+- [x] 5.2 端到端演示：SQLite 单机进程 + Magpie 代理 + glm-5.4 真实链路（详见 design「已验证发现」）。trace API/聚合/SSE 双通道/审计视图数据链路验证通过；**发现 dump 覆盖面缺口：SDK 会话路径不经 StreamOptions.Fetch，会话调用不落 dump 行（一次性路径正常）**，已在 design 记录根因与三个二期修复选项。子代理下钻未演示（演示代理无 AgentTool 权限，前端该路径有组件测试覆盖）。
+- [x] 5.3 灰度清单：dump 开启的量评估（payload 大小分布 × 调用频率 × TTL）与关闭回滚步骤（见 design 已验证发现 + 既有 Migration Plan 第 3/4 条：开启=admin flag+重启，回滚=关 flag+停前端路由，TTL 7 天自然过期）

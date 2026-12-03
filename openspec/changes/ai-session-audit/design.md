@@ -65,6 +65,8 @@ assistant 行直接加五列：`cache_read_tokens`、`cache_write_tokens`、`rep
 
 一期 trace API 的 aggregates 从 chat_messages 现算。ai_usage_records 落地后（其 tasks 1.5/2.1），aggregates 可切换为账本查询——接口形状不变，实现替换。两者数字同源（同一 ObserveUsage 观察点），不会出现两套真相；口径差异（usageDTOOf 的折叠语义 vs 审计未折叠列）已在两 change 各自 design 中显式声明。
 
+**分工互引（5.1）**：`ai-observability` 是**计费账本**——Completer 级、全调用方（chat/loop/investigator/网关）、成本真相源，回答"花了多少钱、供应商健康如何"；本 change 是**会话审计面**——session 级、逐轮转写 + 原始请求保真（dump 默认关、admin 开、TTL 清理、读取留痕），回答"这一轮到底发生了什么"。职责边界：账本不碰 prompt 内容（其 Non-Goal 明言）；审计面不做计费聚合与预算。同一调用的 token 数字两处一致（同源），展示语义不同——账本折叠 cache 进计费口径，审计面拆开五段供逐轮对账。
+
 ## Risks / Trade-offs
 
 - [dump 表膨胀 / 含敏感内容] → 默认关 + admin 开 + TTL 7 天 + 读取审计；payload 超限 offload 不进主库行。
@@ -84,3 +86,12 @@ assistant 行直接加五列：`cache_read_tokens`、`cache_write_tokens`、`rep
 
 - request_id 在部分国内供应商（DeepSeek/GLM/MiniMax）响应中的确切字段名，实现时按 pigai 现有 provider 适配层逐个确认。
 - dump 是否需要"仅捕获失败调用"的窄模式（成本更低但失去全量回放能力），一期先全量+TTL，看量再定。
+
+## 已验证发现（5.2 进程级演示，2026-12-03）
+
+在真实进程（SQLite + Magpie 代理 + glm-5.4）上跑通 trace API/聚合/审计视图链路时发现一个 **dump 覆盖面缺口**，记录于此供二期决策：
+
+- **SDK 会话路径（pig-sdk / SessionKernel，控制台 chat 主路径）不经 StreamOptions.Fetch**。PiG v0.4.0 的 coding 会话栈（cacheWarmingStreamFn → modelRuntime.StreamSimple）不把 Fetch 选项传给 provider；`SessionKernel` 又刻意丢弃 `Registry.Model` 返回的 StreamOptions（session_kernel.go:67-74，credential-path-only 注释）。dump transport 装在 `opts.Fetch` 上（registry.go:209），因此 **SDK 会话路径的 LLM 调用不产生 dump 行**。
+- **一次性路径（Completer 直调：investigator 初查、loop worker）覆盖正常**——它们消费 `Registry.Model` 返回的完整 options（dump_test.go 的 TestDumpHookBytesAreUnchangedAndObserved 正是该形态）。
+- 上游无 client 注入点（AnthropicConfig/OpenAIConfig 均无 Client 字段），providerRequestTransport 只透传 timeout/retry 不透 Fetch。修复选项（二期）：(a) 走上游 `agent.SetDefaultStreamFn` 全局接缝包装 StreamFn 注入 Fetch；(b) 给 SessionKernel 的 pigcoding.Start 增加 per-turn options 透传（需要改 pigcoding+上游 SessionStartOptions）；(c) 接受会话路径不覆盖、在 capabilities.dump_enabled 里如实报告覆盖面。**演示环境下 flag 开 + 会话调用后 ai_call_dumps 为 0 行即是此缺口的直接证据。**
+- 其余链路演示验证通过：trace 端点 200、聚合数值正确、SSE/HTTP 双通道、审计视图数据齐（demo 进程 log：`llm: ai call dump capture armed` + anthropic slot 真实往返）。
