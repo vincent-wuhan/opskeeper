@@ -9,6 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ChatThreadPage from './ChatThread';
+import { setLocale } from '@/i18n/locale';
 import { useContextPanel } from '@/store/contextPanel';
 
 vi.mock('@/components/MessageBubble', () => ({
@@ -45,12 +46,16 @@ function renderAt(entry: string) {
 beforeEach(() => {
   useContextPanel.setState({ expanded: false });
   localStorage.clear();
+  // clear 会撕掉 setup.ts 钉的 locale（tr() 重新 auto-detect → CI 的 UTC
+  // 环境渲染英文文案，中文断言挂）。清完重钉，与 setup.ts 的约定一致。
+  setLocale('zh-CN');
   vi.mocked(getMessages).mockResolvedValue({ items: [], total: 0 });
 });
 afterEach(() => {
   cleanup();
   useContextPanel.setState({ expanded: false });
   localStorage.clear();
+  setLocale('zh-CN');
 });
 
 describe('ChatThreadPage 上下文面板接线', () => {

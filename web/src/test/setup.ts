@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { afterAll, afterEach, beforeAll } from 'vitest';
+import { afterAll, afterEach, beforeEach, beforeAll } from 'vitest';
 import { server } from './msw-server';
 import { LOCALE_STORAGE_KEY, setLocale } from '@/i18n/locale';
 
@@ -31,6 +31,12 @@ if (typeof globalThis.localStorage?.getItem !== 'function') {
 // 在交互中改写 locale（语言切换器路径）。
 beforeAll(() => setLocale('zh-CN'));
 afterEach(() => {
+  localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN');
+});
+// afterEach 不够：有的测试在 beforeEach 里 localStorage.clear()（清掉
+// beforeAll 钉的键），随后 render 时 tr() 又走 auto-detect 回到 en-US。
+// 用 after each + before each 双保险把键钉住——clear 无法再撕开窗口。
+beforeEach(() => {
   localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN');
 });
 
