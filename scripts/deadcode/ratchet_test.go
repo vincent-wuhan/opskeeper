@@ -435,10 +435,19 @@ import (
 // 后续接线落地时回调。decision 118 的 alert <-> aiops 环保持切断：
 // 多假设验证经 alert 域内的 InvestigationSpawner 窄端口调用 kernel，
 // 装配根注入，域图不增边。
+//
+// 926 → 931 / 618 → 622 / 308 → 309：ai-session-audit + mcp-eval-tools +
+// per-role-model-routing 三线（PR #159）。+5/+4/+1 的构成：DumpHook/
+// dumpsink 写入器与 Sweeper（TTL 清理任务无其他生产调用方，属调度根
+// 先行）、trace API handler 族（HTTP 入口天然不可达——消费方是浏览器）、
+// eval.* 四工具的 MCP 注册面、per-role 的 model_binding 接缝（消费者是
+// ai-observability ledger，在途）。test-only +1 是 wire 层 omitempty 锁定
+// 测试（TestTraceJSON_NullTurnOmitsFields）的辅助 fixture。全部按闸门
+// 第三条如实上调；接线/消费方落地后回调。
 const (
-	unreachableBudget    = 926
-	deadSymbolBudget     = 618
-	testOnlySymbolBudget = 308
+	unreachableBudget    = 931
+	deadSymbolBudget     = 622
+	testOnlySymbolBudget = 309
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
