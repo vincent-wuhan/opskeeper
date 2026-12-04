@@ -2309,12 +2309,13 @@ func main() {
 	var readerGate ports.SensitivityGate
 	if kernel.UsesChatRuntime() {
 		rt, rterr := buildAIOpsRuntime(rootCtx, cfg, llmClient, toolsReg, aiopsRepo, fbClient, edgeUC, deviceUC, reg, log, bootstrapSkillReg, bootstrapAgentReg, llmSettingsResolver, kernelWiring{
-			Kernel:      kernel,
-			Models:      modelRegistry,
-			Gate:        kernelGate,
-			Audit:       auditUC,
-			PiGRuntime:  pigRuntime,
-			Sensitivity: readerGate,
+			Kernel:                 kernel,
+			Models:                 modelRegistry,
+			Gate:                   kernelGate,
+			Audit:                  auditUC,
+			PiGRuntime:             pigRuntime,
+			Sensitivity:            readerGate,
+			StreamOptionsDecorator: modelRegistry.StreamOptionsDecorator(),
 		}, dailyBudget)
 		if rterr != nil {
 			log.Warn("aiops runtime build failed — falling back to legacy kernel", slog.Any("err", rterr))
@@ -5368,6 +5369,16 @@ type kernelWiring struct {
 	// through. Optional: nil leaves the chain ungated, which is a deployment
 	// with no Data-Guard tiers rather than one where everything is permitted.
 	Sensitivity ports.SensitivityGate
+	// StreamOptionsDecorator lifts the registry's per-turn dump transport
+	// (StreamOptions.Fetch, ai-session-audit D3) into the SDK session's
+	// provider requests — the seam the session loop never sets on its own.
+	// Built here from the concrete registry the wiring already carries;
+	// ModelResolver, the kernel's own seam, is deliberately too narrow to
+	// expose it. Nil (no dump hook installed) leaves the session path
+	// exactly as pre-audit builds ran it. pigai.Model/StreamOptions are the
+	// same types the kernel's own decorator field spells — aliases, not
+	// projections — so the function passes through unchanged.
+	StreamOptionsDecorator func(ctx context.Context, model *pigai.Model, options pigai.StreamOptions) (pigai.StreamOptions, error)
 }
 
 // buildAIOpsRuntime builds the chatruntime.Runtime when
@@ -5590,16 +5601,17 @@ func buildAIOpsRuntime(
 			kernelBudget = dailyBudget
 		}
 		k, kerr := newAgentKernel(agentKernelInput{
-			Models:     wiring.Models,
-			Gate:       wiring.Gate,
-			Sessions:   sessions,
-			Audit:      wiring.Audit,
-			Budget:     kernelBudget,
-			Model:      cfg.OpenAI.Model,
-			Driver:     wiring.Kernel,
-			PiGRuntime: wiring.PiGRuntime,
-			Logger:     log.With(slog.String("comp", "agentkernel")),
-			Registerer: reg,
+			Models:                 wiring.Models,
+			Gate:                   wiring.Gate,
+			Sessions:               sessions,
+			Audit:                  wiring.Audit,
+			Budget:                 kernelBudget,
+			Model:                  cfg.OpenAI.Model,
+			Driver:                 wiring.Kernel,
+			PiGRuntime:             wiring.PiGRuntime,
+			Logger:                 log.With(slog.String("comp", "agentkernel")),
+			Registerer:             reg,
+			StreamOptionsDecorator: wiring.StreamOptionsDecorator,
 			// Same ceiling the graph path uses; a persona may lower it.
 			MaxIterations: 30,
 			AfterAssistantRow: func(sessionID, messageID string) {

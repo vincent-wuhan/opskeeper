@@ -87,11 +87,11 @@ assistant 行直接加五列：`cache_read_tokens`、`cache_write_tokens`、`rep
 - request_id 在部分国内供应商（DeepSeek/GLM/MiniMax）响应中的确切字段名，实现时按 pigai 现有 provider 适配层逐个确认。
 - dump 是否需要"仅捕获失败调用"的窄模式（成本更低但失去全量回放能力），一期先全量+TTL，看量再定。
 
-## 已验证发现（5.2 进程级演示，2026-12-03）
+## 已验证发现（5.2 进程级演示，2026-12-03）→ 已修复（2026-12-04）
 
-在真实进程（SQLite + Magpie 代理 + glm-5.4）上跑通 trace API/聚合/审计视图链路时发现一个 **dump 覆盖面缺口**，记录于此供二期决策：
+在真实进程（SQLite + Magpie 代理 + glm-5.4）上跑通 trace API/聚合/审计视图链路时发现一个 **dump 覆盖面缺口**，已定位并修复：
 
-- **SDK 会话路径（pig-sdk / SessionKernel，控制台 chat 主路径）不经 StreamOptions.Fetch**。PiG v0.4.0 的 coding 会话栈（cacheWarmingStreamFn → modelRuntime.StreamSimple）不把 Fetch 选项传给 provider；`SessionKernel` 又刻意丢弃 `Registry.Model` 返回的 StreamOptions（session_kernel.go:67-74，credential-path-only 注释）。dump transport 装在 `opts.Fetch` 上（registry.go:209），因此 **SDK 会话路径的 LLM 调用不产生 dump 行**。
-- **一次性路径（Completer 直调：investigator 初查、loop worker）覆盖正常**——它们消费 `Registry.Model` 返回的完整 options（dump_test.go 的 TestDumpHookBytesAreUnchangedAndObserved 正是该形态）。
-- 上游无 client 注入点（AnthropicConfig/OpenAIConfig 均无 Client 字段），providerRequestTransport 只透传 timeout/retry 不透 Fetch。修复选项（二期）：(a) 走上游 `agent.SetDefaultStreamFn` 全局接缝包装 StreamFn 注入 Fetch；(b) 给 SessionKernel 的 pigcoding.Start 增加 per-turn options 透传（需要改 pigcoding+上游 SessionStartOptions）；(c) 接受会话路径不覆盖、在 capabilities.dump_enabled 里如实报告覆盖面。**演示环境下 flag 开 + 会话调用后 ai_call_dumps 为 0 行即是此缺口的直接证据。**
-- 其余链路演示验证通过：trace 端点 200、聚合数值正确、SSE/HTTP 双通道、审计视图数据齐（demo 进程 log：`llm: ai call dump capture armed` + anthropic slot 真实往返）。
+- **缺陷**：SDK 会话路径（pig-sdk / SessionKernel，控制台 chat 主路径）的 LLM 调用不产生 dump 行——dump transport 装在 `StreamOptions.Fetch`，而 SDK 循环自建 streamOpts 从不设置 Fetch，`SessionKernel` 又丢弃 resolver 返回的 options。一次性路径（investigator/loop 的 Completer 直调）覆盖正常。演示环境下 flag 开 + 会话调用后 `ai_call_dumps` 0 行是直接证据。
+- **根因核实**（上游 PiG v0.4.0 逐行排查）：ProviderConfig 无 client 注入点；OnPayload 有字节漂移（anthropicWireBody 在 hook 后注入 stream:true+betas）；包级 SetDefaultStreamFn 不被 coding 会话采用；`SetStreamFunction` 是完全接管语义。**通道本身是活的**——`ai.Models.stream` 与 `builtinStream` 都原样转发 options 给 provider，`providerHTTPClient(p.client, opts.Fetch)` 认 Fetch——缺的只是注入时机。
+- **修复**（全部在本仓库，不动上游 mod）：三层接缝——(1) pigmodel `Registry.StreamOptionsDecorator()`：从已安装 dump hook 组装"注入 Fetch（仅在缺失时，compose-not-replace）"的装饰函数，hook 每次调用时活读（flag 翻转下一轮生效）；(2) pigcoding `Start.StreamOptionsDecorator` + `streamOptionsDecorator` overlay：经 `sess.Agent().SetStreamFunction` 安装，装饰后委托 `model.Provider.Stream`（行为差异：跳过 cache warming 与 settings 级 timeout/retry 覆盖——OpsKeeper 均用默认值，已在代码注释明示）；(3) pigagent `SessionKernelOptions.StreamOptionsDecorator`：kernel 侧只转发 resolver options 里的 Fetch（保持"key 无第二通道"的原丢弃属性），main.go 从 `wiring.Models.StreamOptionsDecorator()` 接线。
+- **回归测试**：pigcoding 集成测试（真实 OpenAI 兼容 provider + 计数 transport——decorated options 到达 provider HTTP 调用，0 次即缺陷复现）+ pigcoding 无 decorator stock 路径不变测试 + pigagent helper 三分支（无 hook nil / 装 Fetch / 与宿主 decorator 组合）。

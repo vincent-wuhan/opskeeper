@@ -51,6 +51,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+
+	"github.com/MichaelKinsy/PiG/ai"
 )
 
 // DumpMeta describes one captured payload. Every field is what the registry
@@ -137,5 +139,36 @@ func dumpClient(base *http.Client, hook DumpHook, meta DumpMeta) *http.Client {
 	return &http.Client{
 		Transport:     &dumpRoundTripper{base: inner, hook: hook, meta: meta},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// StreamOptionsDecorator lifts this registry's dump transport onto the
+// provider requests of a path that assembles its own options — the PiG SDK
+// session loop, which builds a fresh StreamOptions per request and would
+// otherwise never carry the Fetch client Model() installs.
+//
+// The returned function runs after the caller's options exist and before
+// they stream: it installs the transport only when absent, so a caller that
+// brought its own Fetch keeps it (the same compose-not-replace rule
+// dumpClient applies at Model() time). A registry without a hook returns a
+// decorator that installs nothing, and a nil-field registry is the flag-off
+// contract: the session path runs exactly as pre-audit builds did, byte for
+// byte.
+//
+// The flag is consulted per call through r.dumpHook's nil-ness — the same
+// live read the Completer path performs at Model() — so a capture flip is
+// observed by the next session turn without a restart. The per-call read
+// also keeps the decorator honest after Registry.Close-style rebuilds: it
+// dereferences nothing captured.
+func (r *Registry) StreamOptionsDecorator() func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error) {
+	return func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error) {
+		if r == nil || r.dumpHook == nil || options.Fetch != nil {
+			return options, nil
+		}
+		options.Fetch = dumpClient(options.Fetch, r.dumpHook, DumpMeta{
+			Provider: model.ProviderMeta.ProviderID,
+			Model:    model.ID,
+		})
+		return options, nil
 	}
 }

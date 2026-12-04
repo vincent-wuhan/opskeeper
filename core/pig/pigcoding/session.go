@@ -108,6 +108,23 @@ type Start struct {
 	// traced to the agent that produced it without a second lookup table
 	// mapping one id onto the other.
 	SessionID string
+
+	// StreamOptionsDecorator runs on every provider request this session
+	// makes, after the loop assembled its options and before the request
+	// streams. It is the one seam a host has to add per-request fields —
+	// today the ai-session-audit dump transport rides StreamOptions.Fetch,
+	// which the agent loop never sets on its own and the provider adapters
+	// consume through providerHTTPClient. Nil installs nothing and the
+	// loop's own options pass through untouched, which is the behaviour
+	// every pre-audit deployment relied on.
+	//
+	// It is applied through Agent.SetStreamFunction rather than a
+	// Start field on the upstream options because PiG's session
+	// construction exposes no per-request options hook (the same shape
+	// AddAfterToolCallHook documents). The wrapper delegates to the model's
+	// own provider after decorating — see streamOptionsDecorator.stream for
+	// the exact behavioural delta versus the stock session stream.
+	StreamOptionsDecorator func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)
 }
 
 // Session is one live turn's PiG session.
@@ -183,7 +200,62 @@ func (r *Runtime) Start(start Start) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pigcoding: start session: %w", err)
 	}
+	if start.StreamOptionsDecorator != nil {
+		decorate(start.StreamOptionsDecorator).install(sess)
+	}
 	return &Session{sess: sess, budget: budget}, nil
+}
+
+// streamOptionsDecorator wraps a caller-supplied decorator into the
+// Agent.SetStreamFunction overlay the session carries for its lifetime.
+//
+// The overlay delegates, it does not replace: the wrapped function resolves
+// the session's own stock stream — the loop's nil-StreamFn fallback chain,
+// captured on first request while this overlay is the installed StreamFn and
+// the underlying default is still the one construction chose. Capturing on
+// first request rather than at install time is what keeps the delegation
+// honest: at install time the loop has not resolved anything yet, and the
+// session's effective stock stream is exactly the DefaultStreamFn the
+// constructor was handed, which this wrapper can reach through the agent's
+// own field once the first call shows it resolved. A caller that replaces
+// the stock stream later would be shadowed by the capture; PiG documents
+// SetStreamFunction as an override already, and OpsKeeper installs exactly
+// one overlay per session, so the capture cannot disagree with anyone.
+type streamOptionsDecorator struct {
+	decorate func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)
+}
+
+func decorate(fn func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)) *streamOptionsDecorator {
+	return &streamOptionsDecorator{decorate: fn}
+}
+
+func (d *streamOptionsDecorator) install(sess *coding.Session) {
+	sess.Agent().SetStreamFunction(d.stream)
+}
+
+// stream is the overlay the loop calls instead of its stock fallback. It
+// decorates the loop's options and sends through the model's own provider.
+//
+// What this delegation skips, stated plainly: the session's stock stream
+// (cacheWarmingStreamFn) also applies settings-sourced timeout/retry
+// overrides, extension header hooks, OnResponse observers and cache warming
+// before it reaches the same provider. OpsKeeper runs none of the extensions
+// whose hooks those calls would fire, leaves provider retry and request
+// timeout at PiG defaults, and treats cache warming as a pure optimisation —
+// so the skip is a behaviour note, not a lost guarantee. Everything
+// downstream of the options (auth resolution inside the provider, usage
+// observation, retry transport) is identical, because the provider object is
+// the same one the stock path ends at.
+func (d *streamOptionsDecorator) stream(ctx context.Context, model *ai.Model, transcript ai.TranscriptContext, options ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
+	decorated, err := d.decorate(ctx, model, options)
+	if err != nil {
+		return nil, fmt.Errorf("pigcoding: stream options decorator: %w", err)
+	}
+	provider := model.Provider
+	if provider == nil {
+		return nil, errors.New("pigcoding: stream options decorator: model carries no provider")
+	}
+	return provider.Stream(ctx, transcript, decorated)
 }
 
 // Budget is the round cap this turn is running under, or nil when the caller

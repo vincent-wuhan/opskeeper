@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vincent-wuhan/opskeeper/core/domains/biz/audit"
@@ -114,6 +115,13 @@ type agentKernelInput struct {
 	// practice: without it the console bubble is keyed on a synthetic id and
 	// is replaced rather than updated on the next history load.
 	AfterAssistantRow func(sessionID, messageID string)
+	// StreamOptionsDecorator forwards the per-turn StreamOptions the model
+	// resolver produces into the session's provider requests — the seam the
+	// ai-session-audit dump transport rides (StreamOptions.Fetch). Built at
+	// the composition root from the concrete registry (ModelResolver is
+	// deliberately too narrow to expose it); nil (no dump hook installed)
+	// leaves the session path exactly as pre-audit builds ran it. Optional.
+	StreamOptionsDecorator func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)
 }
 
 // kernelHost binds the services a turn runs against.
@@ -219,6 +227,14 @@ func newAgentKernel(in agentKernelInput) (pigagent.Agent, error) {
 			Persist:        persister,
 			MaxIterations:  maxTurns,
 			SessionTimeout: sessionTimeout,
+			// The registry's dump transport rides StreamOptions.Fetch; this
+			// seam forwards it into the session so the audit covers the SDK
+			// path too (ai-session-audit D3). The decorator reads the
+			// registry's hook per call, so the admin flag's off→on flip is
+			// honoured by the next turn without a rebuild; with no hook
+			// installed it installs nothing and the session runs as
+			// pre-audit builds did.
+			StreamOptionsDecorator: in.StreamOptionsDecorator,
 			// PiG's working directory becomes the session's. The runtime is
 			// already anchored at a state directory the deployment owns (see
 			// pigRuntimeOptions), so a tool with a relative path resolves
