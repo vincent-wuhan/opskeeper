@@ -14,7 +14,7 @@
 | A-4 | feature/mcp-eval-tools 的 20 个未提交文件是 per-role-model-routing 的实现 | 已解决 → 确认为 per-role 实现，已提交（ecf92443）并归档（8119efba）；routing source 埋点确认是 ai-observability ledger 的消费者接缝 | 用户，2026-12-04 | | 已解决 | interview Q3 |
 | A-5 | 9 个 openspec 在途 change 活跃度：2 完成（未归档未合并）、1 近完成、2 进行中、4 早期/刚立项 | 已解决（部分执行）→ **9 个全部需要，无一废弃**；"能归档的即归档"。已执行：mcp-eval-tools 归档为 `archive/2026-12-04-mcp-eval-tools`（ea6e74bf）。per-role-model-routing 虽 20/20 勾满但**不归档**——实现代码未提交，勾选先于落库。其余 7 个任务未满，留 changes/ | 用户，2026-12-04 | | 已确认 + 部分执行；per-role 提交后应归档 | interview Q2/Q3 |
 | A-6 | 文档分工：opskeeper2-architecture.md（全景+决策，430+ 节，最后改于 2026-10-16）与 module-architecture.md（模块规范）均被维护 | [outdated]（部分） | L | 文档漂移无人发现 | recon：module-architecture.md 的模块表缺 base/domains/faults/extension 四模块，pig→edge、floor→edge 两条边未提 | 用户 | | interview Q5 |
-| A-7 | ai-session-audit 特性落地状态：经 PR #159（OPEN）待合并——分支内含 tasks/design 的 5.2 缺口修复（20cca502→aa255dee 线性） | [assumption]（合并前） | H | PR 被拒或遗忘在分支上 | gh pr view 159 state=OPEN（2026-12-04 两次核实）；会话记录 2026-12-02~04 | 用户 | | PR 合并后本条转已解决 |
+| A-7 | ai-session-audit 特性落地状态 | 已解决 → **PR #159 已 squash 合并 main**（`213dd9a6`，2026-12-04）；本地遗留的 merge-commit 历史已 `reset --hard origin/main` 对齐（squash 使本地旧链被远端单提交取代，内容无损） | gh pr view 159 merged_at=2026-12-04T11:17 | 已解决 | interview Q3 |
 | A-8 | 文档说"18 个模块落地"与实测 12 个 go.mod 的出入是统计口径差异（18 含 11 个 worktree/插件子模块？） | [unchecked] | M | 模块数说法失真 | docs/opskeeper2-architecture.md §六 vs find 实测 12（排除 .claude/worktrees） | 用户 | | interview Q1 附带 |
 
 ## Resolved
