@@ -1,0 +1,60 @@
+# Tasks: ai-observability
+
+按切片排序：账本是一切的地基，先内部流量后网关，观测面与治理随后，关联能力收口。每个切片独立可验证、可停。
+
+## 1. 用量账本核心（内部流量先落账）
+
+- [ ] 1.1 新增 `ai_usage_records` 表迁移与 model（字段契约见 design D1），含 route_id/attempt/source/身份链/三级模型身份/token 细分/耗时分解/成本双值/span_id
+- [ ] 1.2 实现账本写入端口：内存缓冲 + 异步批量 flush + 失败降级写日志，配置开关默认关
+- [ ] 1.3 扩展 otelgenai 装饰器为 span + 账本双写，token/耗时读 PiG 真实 reply 口径，携带 span_id
+- [ ] 1.4 从调用 context 透传身份链（session_id/task_id/user_id/agent_role），缺失 session 归入 `unattributed`
+- [ ] 1.5 账本查询 API：按时间窗 + 身份链/供应商/模型/会话过滤与聚合
+- [ ] 1.6 账本对账任务：span 有账无 / 账有 span 无的差异检测
+
+## 2. 会话运营视图
+
+- [ ] 2.1 会话聚合投影 API（token 细分/成本/轮次/模型分布/时长，实时计算不落表）
+- [ ] 2.2 控制台 AI 观测区新增会话列表与详情页（含 `unattributed` 分组占比）
+
+## 3. 供应商与路由观测
+
+- [ ] 3.1 供应商健康聚合（滑动窗口错误率/P95 延迟/failover 率 → healthy/degraded/unreachable，状态转换留痕）
+- [ ] 3.2 route_id 生成与 failover 尝试链记录（attempt 序号 + 错误分类），failover 率可聚合
+- [ ] 3.3 供应商观测页：耗时分解（ttft/own/queued/retried）、健康、限额水位
+- [ ] 3.4 供应商注册表读 llmpig 目录；目录删除/重命名后历史账本归属保持可读
+
+## 4. 成本治理
+
+- [ ] 4.1 `ai_price_tables` 表 + 管理界面（provider/model/币种/各类 token 单价/费率窗口/生效区间）
+- [ ] 4.2 写入时价目快照计算 cost_computed_usd；展示与聚合取 reported 优先、computed 回退并标记来源
+- [ ] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）
+- [ ] 4.4 预算超限 alert 动作接入现有告警闭环
+- [ ] 4.5 预算 block 动作生成 proposal 走 HITL 审批
+- [ ] 4.6 成本环比异常检测与异常告警（含突增倍数与主要贡献维度）
+- [ ] 4.7 成本看板：按团队/用户/任务/事件/供应商/模型/时间段聚合
+
+## 5. 网关流量观测
+
+- [ ] 5.1 验证 Higress AI 用量数据面（console 统计 API 或插件），确定拉/推协议
+- [ ] 5.2 网关记录入账（source=higress，consumer/key 维度）
+- [ ] 5.3 限流命中事件与 consumer 配额水位接入观测面
+
+## 6. 算力观测
+
+- [ ] 6.1 collector 扩展点接入 GPU 采集（DCGM 或 NVML：利用率/显存/温度/功耗，按节点）
+- [ ] 6.2 设备拓扑 GPU 节点标识与下钻
+- [ ] 6.3 算力水位告警（阈值可配）接入告警闭环
+- [ ] 6.4 task → runtime → node 映射查询：从算力告警下钻受影响任务与会话
+
+## 7. 双维度关联与统一时间线
+
+- [ ] 7.1 AI 观测事件（供应商不可达/成本异常/会话失败率）作为新告警源接入事件闭环
+- [ ] 7.2 事件详情 AI 影响视图：时间窗 × 身份链查账本，失败率/延迟/成本对比基线
+- [ ] 7.3 统一时间线：主机事件与 AI 观测事件同轴对齐，支持按节点/供应商/会话关联
+
+## 8. 指标投影与收尾
+
+- [ ] 8.1 账本写入同步更新内存指标族（ai_usage_tokens_total / ai_request_duration_seconds / ai_provider_health），label 白名单控基数
+- [ ] 8.2 Grafana 看板模板（供应商健康、用量成本、算力水位）
+- [ ] 8.3 账本保留窗口与降采样归档策略落地（依 Open Questions 结论）
+- [ ] 8.4 端到端验证：合成一次"GPU 节点退化 → 会话延迟/成本变化 → 告警与事件关联"的演示数据链路
