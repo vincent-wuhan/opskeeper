@@ -206,6 +206,12 @@ type Service struct {
 	// request (same provider pattern as chatruntime's AgentWriteEnabled
 	// field). nil = flag off.
 	dumpEnabled func(ctx context.Context) bool
+
+	// usageReader is the ai-observability ledger read port (usage_ledger.go,
+	// task 1.5). nil-safe: unwired, GET /v1/aiops/usage answers 501 —
+	// the LEDGER workstream's store is wired via SetUsageReader by the
+	// integrator (cmd/opskeeper is owned by the integration wave).
+	usageReader UsageReader
 }
 
 // RuntimeHandler is the narrow contract the service depends on for the

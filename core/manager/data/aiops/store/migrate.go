@@ -33,6 +33,13 @@ import (
 // model.CallDump for the inline-1MB / truncated-metadata size policy
 // and the TTL column the hourly sweeper deletes on.
 //
+// ai_usage_records (ai-observability D1 / tasks 1.1) is the AI usage and
+// cost ledger — one row per provider attempt, cross-consumer (session
+// views, provider health, budgets). It rides this aiops Migrate rather
+// than a new store: its writer (biz/aiops/usagewriter) and first producer
+// (the PiG completer behind chat) are both aiops, and ai_price_tables /
+// ai_budgets are slated for the same migration. See model.UsageRecord.
+//
 // Per-call audit columns (ai-session-audit D1: cache_read_tokens,
 // cache_write_tokens, reported_total_tokens, cost_usd, duration_ms,
 // request_id) ride the same AutoMigrate on model.Message. Adding
@@ -48,5 +55,6 @@ func Migrate(db *gorm.DB) error {
 		&model.UserAgent{},
 		&model.QueryTemplate{},
 		&model.CallDump{},
+		&model.UsageRecord{},
 	)
 }

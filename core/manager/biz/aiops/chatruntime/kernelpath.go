@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +92,33 @@ func stampToolContext(ctx context.Context, req *Request, sess *aiopsmodel.Sessio
 	// function of what the user asked for.
 	ctx = basetool.WithTurnUserText(ctx, req.UserText)
 	return ctx
+}
+
+// stampUsageIdentity attaches the ledger's identity chain to the turn ctx
+// (ai-observability D3 / task 1.4). It is its own stamp rather than a
+// sixth line in stampToolContext for one reason: the persona name is not
+// something stampToolContext is given, and threading it through would
+// widen a signature every kernelpath test calls. The caller has it in
+// hand at the same point (runtime.go, right after stampToolContext).
+//
+// chat is the one path with a session, so it is the one path that fills
+// SessionID; UserID comes off the request; AgentRole is the persona the
+// turn runs as ("default" for the coordinator, which is the badge the
+// SPA shows too). TaskID and IncidentID are deliberately left empty: a
+// chat turn is not a runtimemgmt task, and it is not bound to one
+// incident — the user may be looking at several or none. Investigator
+// and loop stamp what they have (incident, role) with the narrow
+// basetool.WithUsageIncident / WithUsageAgentRole stamps and land in
+// the ledger's `unattributed` session bucket by design.
+func stampUsageIdentity(ctx context.Context, req *Request, sess *aiopsmodel.Session, agentRole string) context.Context {
+	if req == nil || sess == nil {
+		return ctx
+	}
+	return basetool.WithUsageIdentity(ctx, domain.UsageIdentity{
+		SessionID: sess.ID,
+		UserID:    strconv.FormatUint(req.UserID, 10),
+		AgentRole: agentRole,
+	})
 }
 
 // personaMaxTurns reports the persona's turn cap, or 0 when it has none.
