@@ -309,4 +309,31 @@ describe('RuntimePage', () => {
     expect(await screen.findByText(/加载失败/)).toBeInTheDocument();
     expect(screen.queryByText('Worker Skills')).not.toBeInTheDocument();
   });
+
+  it('部署接口 500（非 JSON 错误体）时不白屏，保留错误面板且清单照常渲染', async () => {
+    server.use(
+      http.get(deploymentURL, () => new HttpResponse(null, { status: 500 })),
+    );
+    stubInventory({ total: 0, items: [] });
+
+    renderPage();
+
+    expect(await screen.findByText(/加载失败/)).toBeInTheDocument();
+    // 页面结构仍在：清单卡片与页头未被动错误边界吞掉。
+    expect(await screen.findByText('运行时清单')).toBeInTheDocument();
+    expect(screen.queryByText('Worker Skills')).not.toBeInTheDocument();
+  });
+
+  it('部署接口网络错误（reject）时不白屏，保留错误面板', async () => {
+    server.use(
+      http.get(deploymentURL, () => HttpResponse.error()),
+    );
+    stubInventory({ total: 0, items: [] });
+
+    renderPage();
+
+    expect(await screen.findByText(/加载失败/)).toBeInTheDocument();
+    expect(await screen.findByText('运行时清单')).toBeInTheDocument();
+    expect(screen.queryByText('Worker Skills')).not.toBeInTheDocument();
+  });
 });
