@@ -71,6 +71,13 @@ const (
 	// reader endpoint gates on the same row, so off also means
 	// already-stored dumps are unreadable via API.
 	KeyAgentCallDumpEnabled = "ai_call_dump_enabled"
+	// KeyAgentUsageLedgerEnabled gates the ai-observability usage ledger
+	// (ai_usage_records capture). Same fail-safe shape as write_enabled /
+	// ai_call_dump_enabled: only the literal "true" enables, any error or
+	// absence resolves to off. The ledger is cost data (no prompt text),
+	// so unlike the dump flag, off does NOT hide already-stored rows —
+	// the query API gates on admin role alone.
+	KeyAgentUsageLedgerEnabled = "ai_usage_ledger_enabled"
 )
 
 // (CategoryGit + KeyGitGitHubToken removed HTTPS git

@@ -119,6 +119,10 @@ type Handler struct {
 	// routes answer 501 Not Implemented (deployment built against an
 	// older service that predates the audit wave).
 	traceSvc TraceService
+	// usageSvc is the ai-observability ledger query surface (see
+	// usage.go / UsageService). nil = GET /v1/aiops/usage answers 501 —
+	// a service built before the ledger wave.
+	usageSvc UsageService
 	// patterns is the crystalliser's promotion surface; nil = the crystallised
 	// routes answer 503. See crystallized.go and SetPatterns.
 	patterns PatternReader
@@ -150,8 +154,19 @@ func NewHandler(s AIOpsService) *Handler {
 	if t, ok := s.(TraceService); ok {
 		h.traceSvc = t
 	}
+	// Same auto-detect for the ledger query surface (task 1.5). The
+	// production *svc.Service always satisfies it; whether it has a
+	// reader wired is the service's own nil-safe check (501 there).
+	if u, ok := s.(UsageService); ok {
+		h.usageSvc = u
+	}
 	return h
 }
+
+// SetUsageService overrides the ledger query surface. Used by tests to
+// inject an independent fake; nil clears the wiring (the usage route
+// then answers 501).
+func (h *Handler) SetUsageService(u UsageService) { h.usageSvc = u }
 
 // SetTraceService overrides the trace read surface. Used by tests to
 // inject an independent fake; nil clears the wiring (the trace routes
@@ -197,6 +212,9 @@ func (h *Handler) Register(r chi.Router) {
 	r.Delete("/v1/chat/sessions/{id}", h.closeSession)
 	r.Patch("/v1/chat/sessions/{id}", h.renameSession)
 	r.Get("/v1/usage/today", h.usageToday)
+	// ai-observability (task 1.5): the usage ledger query — admin-only,
+	// aggregates computed at query time (design D3). Handler in usage.go.
+	r.Get("/v1/aiops/usage", h.usageLedger)
 	r.Get("/v1/aiops/mentions/search", h.searchMentions)
 	r.Get("/v1/aiops/models", h.listModels)
 	r.Post("/v1/aiops/query-translate", h.queryTranslate)
