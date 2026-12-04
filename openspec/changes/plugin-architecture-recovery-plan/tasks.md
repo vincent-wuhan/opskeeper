@@ -2,8 +2,8 @@
 
 - [x] 1.0 清理 OPC 项目中历史阶段日报、历史交付材料、旧发布窗口等已被本计划取代的过时任务；保留安全治理、运行时治理、当前 OpenSpec 与通用工程能力任务。
 - [ ] 1.1 执行 `git fetch origin main` 并确认远端 `main` 后，从该 commit 拉出 `codex/plugin-architecture-recovery-plan` 分支，记录基线 commit、环境变量清单和当前部署差异，不修改生产配置。
-- [ ] 1.2 修复 `/admin/runtime` 对 `skills: null`、空 dependencies 和空 recovery phases 的兼容，避免能力清单白屏。
-- [ ] 1.3 为 Runtime 页面补充 API 空值、空数组和错误响应测试，覆盖标准用户与管理员视角。
+- [x] 1.2 修复 `/admin/runtime` 对 `skills: null`、空 dependencies 和空 recovery phases 的兼容，避免能力清单白屏。
+- [x] 1.3 为 Runtime 页面补充 API 空值、空数组和错误响应测试，覆盖标准用户与管理员视角。
 - [x] 1.4 核对 TeamHarness `1.0.75`、五个 SRE 插件包、94 个 manifest 工具与 Makefile/文档描述的一致性。
   - 产出：`p0-baseline-freeze.md` §2。manifest 侧自洽（TeamHarness 1.0.75 七处载体一致、5 包版本 0.2.0、工具去重后 94、真二进制闸门逐条对上）；描述侧 2 处漂移：D-1（Makefile 与架构文档仍写「90 个工具」，实测 94）、D-2（readonly `min_edge_version: 0.7.0`，全仓其余为 0.8.0）。D-2 沿用 4.10 台账 §4.3 既有处置，不新开决策。
 - [x] 1.5 梳理 `VERSION`、`RELEASE_VERSION.json`、release scope、backend commit、web hash 和插件版本的漂移清单，形成新版本命名建议。

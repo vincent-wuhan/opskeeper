@@ -27,6 +27,6 @@
 
 ## 6. 验证与走查
 
-- [ ] 6.1 `cd web && pnpm test` 全绿(exit 0),`pnpm typecheck` exit 0,`pnpm build` exit 0;`go build` + 相关 go test 通过
+- [x] 6.1 `cd web && pnpm test` 全绿(exit 0),`pnpm typecheck` exit 0,`pnpm build` exit 0;`go build` + 相关 go test 通过
 - [ ] 6.2 双主题 + 中英双语走查:预设入口、简报卡片(D1 呈现)、平静态、推送文案正确
-- [ ] 6.3 复核 Non-Goals 全部未破:未新建推送通道/persona/调度模型/端点;无源两节未渲染;简报未执行任何变更;夜间不推送
+- [x] 6.3 复核 Non-Goals 全部未破:未新建推送通道/persona/调度模型/端点;无源两节未渲染;简报未执行任何变更;夜间不推送
