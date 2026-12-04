@@ -1022,6 +1022,7 @@ type agentDTO struct {
 	DisallowedTools  []string `json:"disallowed_tools,omitempty"`
 	PermissionMode   string   `json:"permission_mode,omitempty"`
 	Model            string   `json:"model,omitempty"`
+	Provider         string   `json:"provider,omitempty"`
 	MaxTurns         int      `json:"max_turns,omitempty"`
 	SystemPrompt     string   `json:"system_prompt,omitempty"`
 	CriticalReminder string   `json:"critical_reminder,omitempty"`
@@ -1051,6 +1052,7 @@ func toAgentDTO(a *chatruntime.Agent) agentDTO {
 		DisallowedTools:  append([]string(nil), a.DisallowedTools...),
 		PermissionMode:   a.PermissionMode,
 		Model:            a.Model,
+		Provider:         a.Provider,
 		MaxTurns:         a.MaxTurns,
 		SystemPrompt:     a.SystemPrompt,
 		CriticalReminder: a.CriticalReminder,
@@ -1103,6 +1105,7 @@ type userAgentReq struct {
 	DisallowedTools  []string `json:"disallowed_tools,omitempty"`
 	PermissionMode   string   `json:"permission_mode,omitempty"`
 	Model            string   `json:"model,omitempty"`
+	Provider         string   `json:"provider,omitempty"`
 	MaxTurns         int      `json:"max_turns,omitempty"`
 }
 
@@ -1136,6 +1139,7 @@ func (h *Handler) createUserAgent(w http.ResponseWriter, r *http.Request) {
 		DisallowedTools:  req.DisallowedTools,
 		PermissionMode:   req.PermissionMode,
 		Model:            req.Model,
+		Provider:         req.Provider,
 		MaxTurns:         req.MaxTurns,
 	})
 	if err != nil {
@@ -1170,6 +1174,7 @@ func (h *Handler) updateUserAgent(w http.ResponseWriter, r *http.Request) {
 		DisallowedTools:  req.DisallowedTools,
 		PermissionMode:   req.PermissionMode,
 		Model:            req.Model,
+		Provider:         req.Provider,
 		MaxTurns:         req.MaxTurns,
 	})
 	if err != nil {
@@ -1267,6 +1272,7 @@ func toUserAgentDTO(row *model.UserAgent) agentDTO {
 		DisallowedTools:  disallowed,
 		PermissionMode:   row.PermissionMode,
 		Model:            row.Model,
+		Provider:         row.Provider,
 		MaxTurns:         row.MaxTurns,
 		SystemPrompt:     row.SystemPrompt,
 		CriticalReminder: row.CriticalReminder,

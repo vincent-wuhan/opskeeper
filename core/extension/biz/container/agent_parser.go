@@ -89,6 +89,7 @@ func retainUnknownAgentFields(raw map[string]any) map[string]any {
 		"permission_mode":   {},
 		"max_turns":         {},
 		"model":             {},
+		"provider":          {},
 		"critical_reminder": {},
 		"avatar":            {},
 		"initial_prompt":    {},

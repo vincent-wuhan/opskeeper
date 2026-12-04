@@ -634,13 +634,33 @@ func (rt *Runtime) runWorker(ctx context.Context, agentDef *Agent, sessID, userT
 	// "openai" — and installs with no OpenAI key see the worker fail with
 	// `provider "openai" not configured`. An agent definition that pins its
 	// own model wins over the inherited choice: the persona's model is the
-	// more specific statement.
+	// more specific statement. Provider and Model override independently —
+	// a binding that names only the model keeps the inherited provider
+	// when it has one, and lets Resolve's provider scan disambiguate
+	// when it doesn't.
 	selection := domain.ModelSelection{
 		Provider: domain.ProviderID(strings.TrimSpace(basetool.LLMProviderFromContext(ctx))),
 		Model:    strings.TrimSpace(basetool.LLMModelFromContext(ctx)),
 	}
+	if p := strings.TrimSpace(agentDef.Provider); p != "" {
+		selection.Provider = domain.ProviderID(p)
+	}
 	if m := strings.TrimSpace(agentDef.Model); m != "" {
 		selection.Model = m
+	}
+	routingSource := "inherited"
+	if selection.Provider != "" && selection.Model != "" &&
+		strings.TrimSpace(agentDef.Provider) != "" && strings.TrimSpace(agentDef.Model) != "" {
+		routingSource = "persona-bound"
+	} else if selection.Provider == "" && selection.Model == "" {
+		routingSource = "default"
+	}
+	if rt.log != nil {
+		rt.log.Info("chatruntime: worker model selection",
+			"routing_source", routingSource,
+			"persona", agentDef.Name,
+			"provider", string(selection.Provider),
+			"model", selection.Model)
 	}
 
 	maxTurns := rt.cfg.MaxIterations

@@ -58,17 +58,123 @@ def _read_prompt(name: str) -> str:
 
 def team_prompt(_agent: Any) -> str:
     """Manager team prompt override (opskeeper 协同规约)."""
-    return _read_prompt("team/OPSKEEPER-TEAMS.md")
+    base = _read_prompt("team/OPSKEEPER-TEAMS.md")
+    overrides = _parse_model_overrides()
+    if not overrides:
+        return base
+    lines = [
+        "MODEL ROUTING (operator-configured per-role overrides):",
+    ]
+    for role in sorted(overrides):
+        provider, _, model = overrides[role].partition("/")
+        lines.append(f"- {role}: provider={provider} model={model}")
+    lines.append(
+        "When dispatching these roles, include the provider/model in the "
+        "instruction so the worker runtime can honour it; if the worker "
+        "reports it cannot use the model, accept the fallback and record it."
+    )
+    block = "\n".join(lines)
+    return f"{base}\n\n{block}" if base else block
 
 
 def worker_prompt(_agent: Any) -> str:
     """Worker prompt override (6 Worker 通用规则)."""
-    return _read_prompt("agent/worker.md")
+    base = _read_prompt("agent/worker.md")
+    override = _worker_model_override_directive()
+    if override:
+        return f"{base}\n\n{override}" if base else override
+    return base
 
 
 def manager_prompt(_agent: Any) -> str:
     """Manager agents.md prompt override."""
     return _read_prompt("manager/AGENTS.md")
+
+
+# ===== per-worker model override (per-role-model-routing D4) =====
+#
+# OPSKEEPER_MODEL_OVERRIDES is a JSON object mapping worker role →
+# "provider/model" (e.g. {"investigator": "deepseek/deepseek-chat"}).
+# The qwenpaw host has no per-agent model config surface, so the plugin
+# cannot force a worker onto a model; what it CAN do is (a) tell the
+# worker's own runtime which model the operator asked for (the
+# directive below rides the worker prompt), and (b) tell the Manager,
+# in the dispatch prompt, that this role was configured with an
+# override — so the dispatch instruction can carry it. A malformed
+# mapping degrades to "no override" plus a logged event, never a
+# dispatch failure.
+
+_MODEL_OVERRIDES_ENV = "OPSKEEPER_MODEL_OVERRIDES"
+_MODEL_OVERRIDE_LOGGER = logging.getLogger("opskeeper-teamharness.model-override")
+
+_OVERRIDE_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+
+
+def _parse_model_overrides() -> dict[str, str]:
+    """Parse OPSKEEPER_MODEL_OVERRIDES; malformed entries are dropped
+    with an event, not an exception (fail-open to the host default)."""
+    raw = os.environ.get(_MODEL_OVERRIDES_ENV, "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        _MODEL_OVERRIDE_LOGGER.warning(
+            "model override mapping is not valid JSON; ignored",
+            extra={"env": _MODEL_OVERRIDES_ENV},
+        )
+        return {}
+    if not isinstance(parsed, dict):
+        _MODEL_OVERRIDE_LOGGER.warning(
+            "model override mapping is not a JSON object; ignored",
+            extra={"env": _MODEL_OVERRIDES_ENV},
+        )
+        return {}
+    out: dict[str, str] = {}
+    for role, value in parsed.items():
+        if not isinstance(role, str) or not isinstance(value, str):
+            _MODEL_OVERRIDE_LOGGER.warning(
+                "model override entry has non-string key or value; dropped",
+                extra={"role": repr(role)},
+            )
+            continue
+        role = role.strip().lower()
+        value = value.strip()
+        if not _OVERRIDE_VALUE_RE.match(value):
+            _MODEL_OVERRIDE_LOGGER.warning(
+                "model override value failed shape validation; dropped",
+                extra={"role": role, "override": value},
+            )
+            continue
+        out[role] = value
+    return out
+
+
+def _worker_model_override_directive() -> str:
+    """Directive text for the worker prompt when this worker's role has
+    a model override configured. Empty when unconfigured or malformed —
+    the worker runs on the host default, same as before."""
+    overrides = _parse_model_overrides()
+    if not overrides:
+        return ""
+    role = os.getenv("AGENTTEAMS_WORKER_ROLE", "") or os.getenv("AGENTTEAMS_AGENT_ROLE", "")
+    role = role.strip().lower()
+    if not role:
+        return ""
+    value = overrides.get(role)
+    if not value:
+        return ""
+    provider, _, model = value.partition("/")
+    _MODEL_OVERRIDE_LOGGER.info(
+        "worker model override applied",
+        extra={"role": role, "provider": provider, "model": model},
+    )
+    return (
+        f"MODEL ROUTING (operator-configured for role '{role}'): "
+        f"provider={provider} model={model}. "
+        "If this runtime cannot use that model, fall back to the host default "
+        "and state the fallback in your next reply."
+    )
 
 
 # ===== sensitive field sanitization =====

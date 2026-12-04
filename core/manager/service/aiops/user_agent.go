@@ -48,6 +48,11 @@ type UserAgentService struct {
 	repo     UserAgentRepo
 	registry *chatruntime.AgentRegistry
 	log      *slog.Logger
+	// catalog validates user-supplied provider/model bindings before
+	// they reach the live registry (per-role-model-routing D2). May be
+	// nil in assemblies without a model view; bindings then persist as
+	// declared and ResolvePersonaBinding passes them through unchanged.
+	catalog chatruntime.BindingCatalog
 }
 
 // NewUserAgentService wires the dependencies. registry may be nil
@@ -59,6 +64,11 @@ func NewUserAgentService(repo UserAgentRepo, registry *chatruntime.AgentRegistry
 	}
 	return &UserAgentService{repo: repo, registry: registry, log: log}
 }
+
+// SetBindingCatalog wires the provider catalog used to validate
+// model bindings. Optional; nil (the default) keeps declared bindings
+// verbatim.
+func (s *UserAgentService) SetBindingCatalog(c chatruntime.BindingCatalog) { s.catalog = c }
 
 // nameRE constrains user-chosen agent names to the same shape skill
 // keys use (lower_snake or kebab-case allowed; max 64 chars). Prevents
@@ -85,6 +95,7 @@ type CreateUserAgentInput struct {
 	DisallowedTools  []string
 	PermissionMode   string
 	Model            string
+	Provider         string
 	MaxTurns         int
 }
 
@@ -100,11 +111,34 @@ func (s *UserAgentService) HydrateRegistry(ctx context.Context) error {
 		return fmt.Errorf("user_agent: list at boot: %w", err)
 	}
 	for _, row := range rows {
-		ag := userAgentRowToChatruntimeAgent(row)
+		ag, warn := s.rowToAgentValidated(row)
+		if warn != nil {
+			s.log.Warn("user_agent: model binding degraded",
+				slog.String("name", row.Name),
+				slog.String("code", warn.Code),
+				slog.String("reason", warn.Reason))
+		}
 		s.registry.Replace(ag)
 	}
 	s.log.Info("user_agent: hydrated registry", slog.Int("count", len(rows)))
 	return nil
+}
+
+// rowToAgentValidated rebuilds the registry Agent from a row with the
+// row's provider/model binding validated against the catalog. A
+// degraded binding comes back bound to nothing (routes with the
+// inherited or default model) plus the warning that explains why.
+func (s *UserAgentService) rowToAgentValidated(row *model.UserAgent) (*chatruntime.Agent, *chatruntime.LoadWarning) {
+	ag := userAgentRowToChatruntimeAgent(row)
+	if s.catalog == nil || (row.Provider == "" && row.Model == "") {
+		return ag, nil
+	}
+	res := chatruntime.ResolvePersonaBinding(s.catalog, row.Name, "user:"+row.Name, row.Provider, row.Model)
+	if res.Warning == nil {
+		return ag, nil
+	}
+	ag.Provider, ag.Model = res.Provider, res.Model
+	return ag, res.Warning
 }
 
 // List returns every user-defined persona.
@@ -156,6 +190,7 @@ func (s *UserAgentService) Create(ctx context.Context, in CreateUserAgentInput) 
 		DisallowedToolsJSON: disallowedJSON,
 		PermissionMode:      in.PermissionMode,
 		Model:               in.Model,
+		Provider:            in.Provider,
 		MaxTurns:            in.MaxTurns,
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -164,7 +199,14 @@ func (s *UserAgentService) Create(ctx context.Context, in CreateUserAgentInput) 
 		return nil, fmt.Errorf("user_agent: create: %w", err)
 	}
 	if s.registry != nil {
-		s.registry.Add(userAgentRowToChatruntimeAgent(row))
+		ag, warn := s.rowToAgentValidated(row)
+		if warn != nil {
+			s.log.Warn("user_agent: model binding degraded on create",
+				slog.String("name", row.Name),
+				slog.String("code", warn.Code),
+				slog.String("reason", warn.Reason))
+		}
+		s.registry.Add(ag)
 	}
 	return row, nil
 }
@@ -180,6 +222,7 @@ type UpdateUserAgentInput struct {
 	DisallowedTools  []string
 	PermissionMode   string
 	Model            string
+	Provider         string
 	MaxTurns         int
 }
 
@@ -227,6 +270,7 @@ func (s *UserAgentService) Update(ctx context.Context, caller Caller, name strin
 		DisallowedToolsJSON: disallowedJSON,
 		PermissionMode:      in.PermissionMode,
 		Model:               in.Model,
+		Provider:            in.Provider,
 		MaxTurns:            in.MaxTurns,
 		CreatedAt:           existing.CreatedAt,
 		UpdatedAt:           now,
@@ -235,7 +279,14 @@ func (s *UserAgentService) Update(ctx context.Context, caller Caller, name strin
 		return nil, err
 	}
 	if s.registry != nil {
-		s.registry.Replace(userAgentRowToChatruntimeAgent(updated))
+		ag, warn := s.rowToAgentValidated(updated)
+		if warn != nil {
+			s.log.Warn("user_agent: model binding degraded on update",
+				slog.String("name", name),
+				slog.String("code", warn.Code),
+				slog.String("reason", warn.Reason))
+		}
+		s.registry.Replace(ag)
 	}
 	return updated, nil
 }
@@ -283,6 +334,7 @@ func userAgentRowToChatruntimeAgent(row *model.UserAgent) *chatruntime.Agent {
 		DisallowedTools:  disallowed,
 		PermissionMode:   row.PermissionMode,
 		Model:            row.Model,
+		Provider:         row.Provider,
 		MaxTurns:         row.MaxTurns,
 		SystemPrompt:     row.SystemPrompt,
 		CriticalReminder: row.CriticalReminder,

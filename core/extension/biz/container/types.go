@@ -281,6 +281,13 @@ type Agent struct {
 	// Empty = inherit coordinator default.
 	Model string `yaml:"model" json:"model"`
 
+	// Provider pins the LLM provider this persona's Model resolves
+	// against. Empty = inherit coordinator choice, or Resolve's
+	// KnownProviders scan when only Model is set. Fills both halves of
+	// domain.ModelSelection at spawn so a same-slug model across two
+	// providers resolves by configuration intent, not scan order.
+	Provider string `yaml:"provider" json:"provider,omitempty"`
+
 	// CriticalReminder is the system-reminder block injected on every
 	// turn. — anti-drift mechanism.
 	CriticalReminder string `yaml:"critical_reminder" json:"critical_reminder"`

@@ -2280,7 +2280,7 @@ func main() {
 	// buildAIOpsRuntime now consumes these registries instead of
 	// building its own; the chat coordinator + worker dispatch references
 	// the same in-memory instances we hand to aiopsHandler below.
-	bootstrapSkillReg, bootstrapAgentReg := loadBootstrapRegistries(log)
+	bootstrapSkillReg, bootstrapAgentReg := loadBootstrapRegistries(log, modelView)
 
 	var (
 		aiopsRuntime managersvcaiops.RuntimeHandler
@@ -2456,6 +2456,7 @@ func main() {
 		userAgentRepo := manageraiopsdata.NewUserAgentRepo(db)
 		userAgentSvc := managersvcaiops.NewUserAgentService(userAgentRepo, bootstrapAgentReg,
 			log.With(slog.String("comp", "user-agent")))
+		userAgentSvc.SetBindingCatalog(modelView)
 		if hErr := userAgentSvc.HydrateRegistry(rootCtx); hErr != nil {
 			log.Warn("user-agent: hydrate registry failed", slog.Any("err", hErr))
 		}
@@ -2500,19 +2501,32 @@ func main() {
 	// Both share the alert.Investigator interface and chain via
 	// investigatorChain so each new-fire fans out to both. Either side
 	// can be nil — the chain skips nil.
+	// Persona-binding prefill (per-role-model-routing D3): the
+	// incident-investigator persona's validated binding routes the
+	// background diagnosis paths. Env overrides stay the most explicit
+	// statement and win; persona binding comes next; empty falls through
+	// to the live router default. The registry already validated the
+	// binding at load, so a miss here is "unbound", not "broken".
+	invBindingProvider, invBindingModel := personaBindingFor(bootstrapAgentReg, "incident-investigator")
+
 	var legacyInv managerbizalert.Investigator
 	if llmSync.Default() != "" {
 		legacy := aiopsinvestigator.New(
 			llmClient,
 			toolsReg,
 			alertRepo,
-			aiopsinvestigator.Config{},
+			aiopsinvestigator.Config{
+				Provider: invBindingProvider,
+				Model:    invBindingModel,
+			},
 			log,
 		)
 		defer legacy.Close()
 		legacyInv = legacy
 		log.Info("alert: legacy AI initial-diagnosis investigator wired",
-			slog.String("model_source", "llm_default"))
+			slog.String("model_source", invModelSource(invBindingProvider, invBindingModel)),
+			slog.String("provider", invBindingProvider),
+			slog.String("model", invBindingModel))
 	} else {
 		log.Info("alert: legacy AI investigator disabled (no LLM provider)")
 	}
@@ -2543,8 +2557,8 @@ func main() {
 			// <provider>_default_model the home-page picker writes and
 			// invalidateLLMRouter refreshes. Env vars remain an explicit
 			// operator override for rare cases.
-			sumProvider := os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_PROVIDER")
-			sumModel := os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_MODEL")
+			sumProvider := firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_PROVIDER"), invBindingProvider)
+			sumModel := firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_MODEL"), invBindingModel)
 			rcaInvConcrete = investigator.NewUsecase(invRepo, investigationRunner{runtime: concreteRt}, llmClient, investigator.Config{
 				Enabled:            true,
 				MinSeverity:        firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_MIN_SEVERITY"), "warning"),
@@ -5305,7 +5319,7 @@ func (s agentRegistryShim) HasAgent(name string) bool {
 //	OPSKEEPER_BUILTIN_AGENTS_ROOT  default ./agents
 //	OPSKEEPER_BUILTIN_SKILLS_ROOT  default ./skills
 //	OPSKEEPER_SKILLS_ROOT          default /var/lib/opskeeper/skills (marketplace mutable root)
-func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry, *aiopschatruntime.AgentRegistry) {
+func loadBootstrapRegistries(log *slog.Logger, modelCatalog *llmpig.CatalogView) (*aiopschatruntime.SkillRegistry, *aiopschatruntime.AgentRegistry) {
 	builtinSkillsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_BUILTIN_SKILLS_ROOT"), "./skills")
 	builtinAgentsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_BUILTIN_AGENTS_ROOT"), "./agents")
 	marketplaceSkillsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_SKILLS_ROOT"), "/var/lib/opskeeper/skills")
@@ -5322,6 +5336,17 @@ func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry,
 	}
 	skillReg.AddAll(loadRes.Skills)
 	agentReg.AddAll(loadRes.Agents)
+	// Persona model-binding validation (per-role-model-routing D2):
+	// a binding that names an unknown provider or an unoffered model
+	// degrades here — before any spawn can fail on it — and leaves a
+	// warning the log loop below already knows how to surface.
+	for _, ag := range loadRes.Agents {
+		res := aiopschatruntime.ResolvePersonaBinding(modelCatalog, ag.Name, "agents/"+ag.Name, ag.Provider, ag.Model)
+		if res.Warning != nil {
+			ag.Provider, ag.Model = res.Provider, res.Model
+			agentReg.AddWarnings([]aiopschatruntime.LoadWarning{*res.Warning})
+		}
+	}
 	skillReg.AddWarnings(loadRes.Warnings)
 	log.Info("chatruntime: loaded skills + agents",
 		slog.Int("skills", len(loadRes.Skills)),
@@ -5336,6 +5361,33 @@ func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry,
 			slog.String("path", w.Path), slog.String("code", w.Code), slog.String("reason", w.Reason))
 	}
 	return skillReg, agentReg
+}
+
+// personaBindingFor reads a persona's (already validated at load)
+// provider/model binding from the registry. Empty strings mean
+// unbound — the caller routes with the inherited or default model
+// (per-role-model-routing D3). A missing persona is not an error:
+// deployments can rename or drop personas, and the investigator's
+// zero-config wiring must keep working when they do.
+func personaBindingFor(reg *aiopschatruntime.AgentRegistry, name string) (provider, model string) {
+	if reg == nil {
+		return "", ""
+	}
+	ag, ok := reg.ByName(name)
+	if !ok || ag == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(ag.Provider), strings.TrimSpace(ag.Model)
+}
+
+// invModelSource labels where an investigator's model choice came
+// from, for the wiring log lines. persona-bound when the persona
+// named both halves; llm_default when it named neither.
+func invModelSource(provider, model string) string {
+	if provider != "" || model != "" {
+		return "persona_binding"
+	}
+	return "llm_default"
 }
 
 // kernelWiring groups the extras the PiG loop needs.
