@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vincent-wuhan/opskeeper/core/domains/biz/audit"
@@ -18,6 +17,7 @@ import (
 	aiopstoolsbase "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	managersvcaiops "github.com/vincent-wuhan/opskeeper/core/manager/service/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
+	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigcoding"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
 )
@@ -121,7 +121,7 @@ type agentKernelInput struct {
 	// the composition root from the concrete registry (ModelResolver is
 	// deliberately too narrow to expose it); nil (no dump hook installed)
 	// leaves the session path exactly as pre-audit builds ran it. Optional.
-	StreamOptionsDecorator func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)
+	StreamOptionsDecorator func(ctx context.Context, model *pigai.Model, options pigai.StreamOptions) (pigai.StreamOptions, error)
 }
 
 // kernelHost binds the services a turn runs against.
