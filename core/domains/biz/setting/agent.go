@@ -39,3 +39,18 @@ func (s *Service) AgentCallDumpEnabled(ctx context.Context) bool {
 	}
 	return v == "true"
 }
+
+// AgentUsageLedgerEnabled reports whether LLM calls are recorded into the
+// ai-observability usage ledger (ai_usage_records). Default is DISABLED and
+// the error path resolves to disabled — the same fail-safe direction as
+// AgentWriteEnabled and AgentCallDumpEnabled. Unlike the dump flag, this
+// one gates capture only: the usage query API gates on admin role, not on
+// this row, so turning capture off does not hide already-recorded cost
+// data (cost history is operational, not a secret surface).
+func (s *Service) AgentUsageLedgerEnabled(ctx context.Context) bool {
+	v, found, err := s.Get(ctx, model.CategoryAgent, model.KeyAgentUsageLedgerEnabled)
+	if err != nil || !found {
+		return false
+	}
+	return v == "true"
+}

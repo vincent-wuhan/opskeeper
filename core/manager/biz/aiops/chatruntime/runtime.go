@@ -740,6 +740,11 @@ func (rt *Runtime) Handle(ctx context.Context, req *Request) (*Reply, error) {
 	//     text (req.UserText) is stamped on ctx by stampToolContext so the
 	//     transcript write path can apply the alert-draft rule.
 	ctx = stampToolContext(ctx, req, sess, sessionToolBag, writeEnabled)
+	// The ledger's identity chain rides the same turn ctx (task 1.4):
+	// session from the session, user from the request, role from the
+	// persona resolved above. Stamped here because this is the one point
+	// that has all three; see stampUsageIdentity.
+	ctx = stampUsageIdentity(ctx, req, sess, personaName)
 	return rt.runKernelTurn(ctx, req, kernelTurn{
 		Sess:            sess,
 		History:         history,

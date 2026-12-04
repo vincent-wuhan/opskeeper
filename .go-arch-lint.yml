@@ -1109,8 +1109,17 @@ deps:
   # decorator over pigmodel.Completer, not a second client: it adds no
   # provider knowledge of its own, which is why it is allowed to see the
   # vocabulary at all.
+  #
+  # oxcore_domain is here for one import in one file (ai-observability
+  # D3): ledger_capture.go reads UsageIdentity off the call's ctx so the
+  # ledger row carries the session/task/incident/user/role chain. The type
+  # and its ctx key live in core/domain precisely because the stamper
+  # (biz/aiops/tools/basetool) and the reader (here) sit on opposite sides
+  # of a boundary neither may cross; core/domain is the one package both
+  # already name. It is a value type with no behaviour — the same reason
+  # pigmodel crosses this seam.
   shared_observability:
-    mayDependOn: [oxpig_ai, oxpig_model]
+    mayDependOn: [oxpig_ai, oxpig_model, oxcore_domain]
   # The gateway console writes host audit rows (decision 324), and the
   # vocabulary it writes — Action*, Resource*, the slot, the digest — is the
   # port's, not a local copy of it. That is the whole reason shared_pkg is
