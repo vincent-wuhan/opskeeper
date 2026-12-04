@@ -23,7 +23,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 - 基建五阶段（A–E）加权 **97.75% 认可**；但 `docs/opskeeper2-architecture.md` §六 停在 2026-10-16，**需回核 11 月的 release-v2026.11.0/.1/.2**（文档债，见下）
 - **openspec 是产品级 backlog**：9 个在途 change 全部需要、无一废弃（interview 确认）；archive 已恢复（mcp-eval-tools、per-role-model-routing 于 2026-12-04 归档）
 - **待归档**：无。**刚立项**：ai-observability（0/33）、runtime-management-gap（0/41）
-- **已完成待合并**：ai-session-audit + mcp-eval-tools + per-role-model-routing 三线 24 提交经 **PR #159**（`pr/session-audit-eval`，线性历史）走 PR 流程——**OPEN 待 CI 与评审合并**（2026-12-04 核实）
+- **已合并 main**：ai-session-audit + mcp-eval-tools + per-role-model-routing 三线经 **PR #159** squash 合并（`213dd9a6`，2026-12-04）。合并前 CI 迭代出 5 类闸门问题并全部修复（协议白名单、哨兵豁免、deadcode ratchet、台账尺寸、PiG import 泄漏、web locale 环境分叉——详见 PR 评审记录）
 
 ## 文档债（discovery 期间确认的维护待办，非本 run 范围）
 
