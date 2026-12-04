@@ -92,8 +92,15 @@ type ToolInvoker interface {
 type Config struct {
 	// Model is the LLM model slug used in the chat request. Empty means
 	// use the router/catalog default so background diagnosis follows the
-	// same default provider+model as the home-page picker.
+	// same default provider+model as the home-page picker. The
+	// composition root prefills this from the incident-investigator
+	// persona's binding when the persona declares one
+	// (per-role-model-routing D3); an explicit env override still wins.
 	Model string
+	// Provider pins the provider Model resolves against. Empty →
+	// Resolve's provider scan (status quo). Also prefilled from the
+	// persona binding at the composition root.
+	Provider string
 	// Workers is the goroutine pool size. Default 3.
 	Workers int
 	// QueueDepth is the buffered channel depth. Default 100.
@@ -223,6 +230,18 @@ func (i *Investigator) workerLoop() {
 	}
 }
 
+// routingSource labels where this investigator's model choice came
+// from (per-role-model-routing D5): persona-bound when the
+// composition root prefilled a binding, default otherwise. It rides
+// every run's log line so a cost surprise is attributable without
+// opening the wiring log.
+func (i *Investigator) routingSource() string {
+	if i.cfg.Provider != "" || i.cfg.Model != "" {
+		return "persona-bound"
+	}
+	return "default"
+}
+
 // runOne executes a single investigation. All errors log + return; we
 // never panic out of a worker, never write a partial event. The
 // dispatch context is decoupled from the caller — the alert HTTP/gRPC
@@ -236,6 +255,9 @@ func (i *Investigator) runOne(incident *model.Incident) {
 		slog.Uint64("incident_id", incident.ID),
 		slog.String("rule_key", incident.Rule),
 		slog.String("severity", incident.Severity),
+		slog.String("routing_source", i.routingSource()),
+		slog.String("provider", i.cfg.Provider),
+		slog.String("model", i.cfg.Model),
 	)
 
 	bundleJSON, err := i.gatherBundle(ctx, incident.ID)
@@ -251,7 +273,7 @@ func (i *Investigator) runOne(incident *model.Incident) {
 	bundleJSON = capUserMessage(bundleJSON, i.cfg.UserMsgCap)
 
 	reply, err := i.llmClient.Complete(ctx, pigmodel.Request{
-		Selection: domain.ModelSelection{Model: i.cfg.Model},
+		Selection: domain.ModelSelection{Provider: domain.ProviderID(i.cfg.Provider), Model: i.cfg.Model},
 		Messages: []pigai.Message{
 			pigmodel.SystemTurn(systemPrompt),
 			pigmodel.UserTurn(string(bundleJSON)),

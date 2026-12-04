@@ -17,3 +17,12 @@
 - 如果配置或状态无效且没有 `nextCommand`，停止并报告原因；不要猜测另一个 workflow。
 - 不能只因为存在 active change 就把无关任务挂到该 change。Native 的未提交改动由 Native 入口检查，不由探针自动归因。
 </comet-ambient-resume>
+
+## Discovery 文档（onboarding 入口）
+
+新会话了解系统架构与进度，从 `docs/discovery/project-readme.md` 开始：
+
+- `docs/discovery/tech/current-architecture.md` — as-is 架构（12 模块实测依赖图、边界闸门、AI 三链路、审批审计）
+- `docs/discovery/domain/domain-glossary.md` — 业务词汇表
+- 进度真相与文档债清单（含 opskeeper2-architecture.md §六 回核 11 月 release 的待办）在 project-readme
+- open 假设与矛盾：`docs/_discovery/assumptions-register.md`（A-2/A-3/A-6/A-8 待人工确认）

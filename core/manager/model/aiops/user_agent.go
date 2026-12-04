@@ -27,7 +27,10 @@ type UserAgent struct {
 	DisallowedToolsJSON string `gorm:"type:text;column:disallowed_tools_json"`
 	PermissionMode      string `gorm:"size:32;column:permission_mode"`
 	Model               string `gorm:"size:128;column:model"`
-	MaxTurns            int    `gorm:"column:max_turns"`
+	// Provider pins the provider Model resolves against; empty = inherit
+	// or Resolve's KnownProviders scan. See container.Agent.Provider.
+	Provider string `gorm:"size:64;column:provider"`
+	MaxTurns int    `gorm:"column:max_turns"`
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }

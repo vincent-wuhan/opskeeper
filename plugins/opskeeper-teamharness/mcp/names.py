@@ -39,6 +39,15 @@ get_backend_url() 与 path 直接拼接，因此 path_template 必须自带 /api
   - incident.timeline -> GET  /api/v1/incidents/{incident_id}/events
   - skills.get       ->  GET   /api/v1/skills/{name}    (用于 Manager 把 Worker 需要的 SKILL.md 拉给 runtime)
 
+plugin-local eval 工具（第三类路由，`kind: "eval"`，在 names.PLUGIN_LOCAL_EVAL 登记）：
+  在 MCP server 进程内执行 `eval/runner.py` 的剧本，既不走 /v1/mcp 也不走 backend REST。
+  不进入 NAME_REMAP（否则会被透传到 backend，而 backend 没有 eval.* 工具）。
+
+  - eval.list_scenarios  列出可用剧本
+  - eval.run             异步启动剧本，立即返回 run_id（后台 daemon 线程执行）
+  - eval.get_status      按 run_id 查内存状态快照
+  - eval.get_report      按 run_id 取报告（内存运行中 → 已完成部分；结束后 / 重启后 → 读磁盘）
+
 不做 name remap 的工具直接透传（plugin name == backend name）。
 
 P1 TODO（plugin 不暴露，Worker 走不到）：
@@ -124,6 +133,18 @@ PLUGIN_NATIVE: dict[str, dict[str, Any]] = {
 }
 
 
+# plugin-local（进程内）工具：既不走 /v1/mcp，也不走 backend REST。
+#   kind: 目前只有 "eval"——由 mcp/eval_tools.py 在 server 进程内处理
+#   handler: mcp/eval_tools.py 中的处理函数名
+# 顺序即 eval.list_scenarios 返回之外的文档顺序，与 tools.py 的 eval 段落一致。
+PLUGIN_LOCAL_EVAL: dict[str, dict[str, Any]] = {
+    "eval.list_scenarios": {"kind": "eval", "handler": "handle_list_scenarios"},
+    "eval.run": {"kind": "eval", "handler": "handle_run"},
+    "eval.get_status": {"kind": "eval", "handler": "handle_get_status"},
+    "eval.get_report": {"kind": "eval", "handler": "handle_get_report"},
+}
+
+
 def resolve_backend_name(plugin_name: str) -> Optional[str]:
     """返回 backend 实际工具名。
 
@@ -131,7 +152,7 @@ def resolve_backend_name(plugin_name: str) -> Optional[str]:
     否则返回 plugin_name（plugin 与 backend 同名）。
     返回 None 表示该工具不是 backend MCP tool，应走 plugin native 路由。
     """
-    if plugin_name in PLUGIN_NATIVE:
+    if plugin_name in PLUGIN_NATIVE or plugin_name in PLUGIN_LOCAL_EVAL:
         return None
     return NAME_REMAP.get(plugin_name, plugin_name)
 
@@ -142,3 +163,13 @@ def is_plugin_native(plugin_name: str) -> bool:
 
 def native_route(plugin_name: str) -> Optional[dict[str, Any]]:
     return PLUGIN_NATIVE.get(plugin_name)
+
+
+def is_plugin_local_eval(plugin_name: str) -> bool:
+    """eval.* 工具：plugin 进程内处理，不访问 backend（不透传、不 remap）。"""
+    return plugin_name in PLUGIN_LOCAL_EVAL
+
+
+def eval_route(plugin_name: str) -> Optional[dict[str, Any]]:
+    """返回 eval 工具的路由登记（含 kind 与 handler 名）；非 eval 工具返回 None。"""
+    return PLUGIN_LOCAL_EVAL.get(plugin_name)

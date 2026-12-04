@@ -404,4 +404,10 @@ const (
 	// 决策 342：device 的动作有两个（device_update / device_delete）早就在词表里，
 	// 本刀只加了 device_roles_set —— 它是全仓权限变更的唯一入口。
 	ActionDeviceRolesSet = auditport.ActionDeviceRolesSet
+
+	// ai-session-audit：LLM 原始请求 dump 的读取留痕。「读一次就能拿到
+	// prompt 全文」的第二个路由，与 im_app_secret_reveal 同一族——
+	// 拒绝与失败同样入账，调查者最先问的恰是「谁试过读、被没被放行」。
+	ActionAICallDumpRead = auditport.ActionAICallDumpRead
+	ResourceAICallDump   = auditport.ResourceAICallDump
 )

@@ -118,6 +118,15 @@ type TurnResult struct {
 	// stored-ledger shape rather than the provider shape — see
 	// ports.TranscriptUsage for why the two are different types.
 	Usage ports.TranscriptUsage
+	// RequestID is the provider's own request id for the LLM call that
+	// produced the final answer (the same id Reply carries on its
+	// ResponseID, surfaced flat so a caller that only wants the audit
+	// handle need not walk content). Empty when the provider gave none.
+	// Intermediate rounds' ids are visible on the persisted assistant
+	// rows — every round is persisted, and each carries its own — so the
+	// turn-level handle is the one an operator quotes back to the
+	// provider.
+	RequestID string
 	// Stopped reports why the loop ended, as one of the Turn* constants.
 	Stopped string
 	// Err is non-nil only when Stopped is TurnError.

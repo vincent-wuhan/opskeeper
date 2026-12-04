@@ -49,6 +49,18 @@ const userAgent = {
   source: 'user',
 };
 
+// 模型绑定三态 fixture：diskAgent 两字段全空（跟随会话）、userAgent
+// 只绑 model、boundAgent 绑 provider+model（详情弹窗完整展示）。
+const boundAgent = {
+  name: 'my_rca_helper',
+  description: '我的根因分析助手。',
+  system_prompt: '你是根因分析专家。',
+  tools: [],
+  source: 'user',
+  model: 'deepseek-chat',
+  provider: 'deepseek',
+};
+
 const listURL = '/api/v1/skills';
 
 // MemoryRouter doesn't expose navigation on its own, so mount a tiny probe
@@ -202,5 +214,48 @@ describe('AgentsPage', () => {
     expect(onNavigateChange).not.toHaveBeenCalledWith('/chat/s-new');
     // 失败时不弹详情：按钮的 stopPropagation 生效，没有误触发卡片的 onView
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+// agents-gallery delta：模型绑定三态呈现——绑定的 persona 卡/详情显示
+// provider/model；未绑定显示「跟随会话」；降级绑定（后端已把失效绑定
+// 置空）如实按未绑定渲染，前端不编造值。
+describe('AgentsPage 模型绑定呈现', () => {
+  beforeEach(() => {
+    localStorage.setItem('opskeeper-locale', 'zh-CN');
+    useAgents.setState({ byName: {}, loaded: false, loading: null });
+    server.use(
+      http.get('/api/v1/agents', () =>
+        HttpResponse.json({ items: [diskAgent, boundAgent], total: 2 }),
+      ),
+      http.get(listURL, () => HttpResponse.json({ items: [], total: 0 })),
+    );
+  });
+
+  it('详情弹窗展示 provider/model 绑定', async () => {
+    render(
+      <MemoryRouter>
+        <AgentsPage />
+      </MemoryRouter>,
+    );
+    await userEvent.click((await screen.findAllByText('my_rca_helper'))[0]);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('deepseek/deepseek-chat')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/跟随会话/)).not.toBeInTheDocument();
+  });
+
+  it('未绑定 persona 详情显示「跟随会话」', async () => {
+    render(
+      <MemoryRouter>
+        <AgentsPage />
+      </MemoryRouter>,
+    );
+    await userEvent.click(await screen.findByText('SRE 专家'));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getAllByText(/跟随会话/).length).toBeGreaterThan(0);
+    // 未绑定 = 无编造的 provider/model
+    expect(within(dialog).queryByText(/deepseek/)).not.toBeInTheDocument();
   });
 });

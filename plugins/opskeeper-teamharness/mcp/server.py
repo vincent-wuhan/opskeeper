@@ -14,9 +14,15 @@ Protocol (JSON-RPC 2.0 on stdin/stdout):
     read: {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "loop.investigate", "arguments": {...}}, "id": 2}
     write: {"jsonrpc": "2.0", "result": {...RootCauseJSON...}, "id": 2}
 
-Env vars (injected by qwenpaw on Worker start):
-    OPSKEEPER_BACKEND_URL  - default http://opskeeper:8443
-    OPSKEEPER_GATEWAY_KEY  - required, AgentTeams Controller provisioned
+Env vars (OPSKEEPER_GATEWAY_KEY / TRACEPARENT injected by qwenpaw on Worker start):
+    OPSKEEPER_BACKEND_URL  - default http://opskeeper.opskeeper-system.svc.cluster.local:8443
+    OPSKEEPER_GATEWAY_KEY  - optional at startup; required only for tools that call the
+                             backend (backend passthrough + plugin-native REST tools).
+                             Without it initialize / tools/list still work and a backend
+                             call returns JSON-RPC -32000 naming the missing variable.
+                             External AI clients (Codex / Claude Code) that connect
+                             directly, with no AgentTeams Worker, inject it themselves
+                             via the MCP server env.
     OPSKEEPER_TENANT_ID    - default "default"
     OPSKEEPER_TIMEOUT      - HTTP timeout seconds, default 30
 """
@@ -30,9 +36,19 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from auth import get_backend_url, get_gateway_key, get_tenant_id, sign_request
+from auth import (
+    GATEWAY_KEY_BACKEND_UNAVAILABLE_MESSAGE,
+    GATEWAY_KEY_ENV,
+    GATEWAY_KEY_MISSING_MESSAGE,
+    MissingCredentialsError,
+    get_backend_url,
+    get_tenant_id,
+    has_gateway_key,
+    sign_request,
+)
 from tools import get_tools
 from names import is_plugin_native, native_route, resolve_backend_name
+from eval_tools import dispatch_eval_tool
 
 logging.basicConfig(
     level=os.environ.get("OPSKEEPER_LOG_LEVEL", "INFO"),
@@ -178,6 +194,11 @@ def health_check(timeout: int = 5) -> bool:
     if os.environ.get("OPSKEEPER_SKIP_HEALTH_CHECK", "").lower() in ("1", "true", "yes"):
         log.info("health check skipped (OPSKEEPER_SKIP_HEALTH_CHECK=1)")
         return True
+    # 无 GatewayKey（外部 AI 客户端直连 / eval-only 场景）：backend 调用本就会被 -32000
+    # 拒绝，启动期没必要再去探测 backend——跳过，避免拖慢 initialize 响应。
+    if not has_gateway_key():
+        log.warning("health check skipped: %s not set; %s", GATEWAY_KEY_ENV, GATEWAY_KEY_BACKEND_UNAVAILABLE_MESSAGE)
+        return True
     url = get_backend_url().rstrip("/") + "/healthz"
     try:
         # /healthz 公开端点，不需要 Bearer；但 opskeeper 标准鉴权是 Bearer，
@@ -272,6 +293,9 @@ def handle_plugin_native_call(tool_name: str, arguments: dict[str, Any], req_id:
     else:
         body_bytes = b""
 
+    missing = _missing_credentials_error(req_id, tool_name)
+    if missing is not None:
+        return missing
     headers = sign_request(body_bytes)
     timeout = int(os.environ.get("OPSKEEPER_TIMEOUT", "30"))
 
@@ -308,12 +332,47 @@ def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> di
     return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
 
+def _missing_credentials_error(req_id: Any, tool_name: str) -> dict[str, Any] | None:
+    """调用 backend 前的前置检查：缺 OPSKEEPER_GATEWAY_KEY 时返回 -32000 错误，否则 None。
+
+    在 sign_request() 之前调用：否则 get_gateway_key() 抛出的 RuntimeError 会逃到主循环，
+    被当成 internal error(-32603) 并打出 traceback。这里按预期错误处理（WARNING，
+    不带 traceback，不输出 key），进程继续服务后续请求。
+    """
+    if has_gateway_key():
+        return None
+    # 与其它 plugin-native 失败路径一致：两条计数都累加
+    if is_plugin_native(tool_name):
+        METRICS.incr("plugin_native_call_failure", tool=tool_name)
+    log.warning(
+        "rejected tools/call tool=%s: %s is not set (backend call needs it)",
+        tool_name, GATEWAY_KEY_ENV,
+    )
+    METRICS.incr("tools_call_failure", tool=tool_name)
+    return _jsonrpc_error(
+        req_id, -32000, GATEWAY_KEY_MISSING_MESSAGE,
+        data={"tool": tool_name, "missing_env": GATEWAY_KEY_ENV},
+    )
+
+
 def handle_tools_call(req: dict[str, Any]) -> dict[str, Any]:
     """tools/call — 分发到 plugin native 路由 或 opskeeper /v1/mcp。"""
     params = req.get("params") or {}
     tool_name = params.get("name", "")
     arguments = params.get("arguments") or {}
     req_id = req.get("id")
+
+    # 0) eval 工具（plugin-local，进程内执行）
+    #    必须排在 is_plugin_native 与 resolve_backend_name/normalize_backend_arguments 之前：
+    #    eval.* 既不是 plugin-native REST，也不是 backend 工具，绝不能落到 backend 透传
+    #    那条路上（normalize_backend_arguments 对未知参数会抛 ValueError → -32603）。
+    eval_resp = dispatch_eval_tool(tool_name, arguments, req_id)
+    if eval_resp is not None:
+        if "error" in eval_resp:
+            METRICS.incr("tools_call_failure", tool=tool_name)
+        else:
+            METRICS.incr("tools_call_success", tool=tool_name)
+        return eval_resp
 
     # 1) plugin native 路由（hitl.decide / state.put / state.get）
     if is_plugin_native(tool_name):
@@ -336,6 +395,9 @@ def handle_tools_call(req: dict[str, Any]) -> dict[str, Any]:
     body = json.dumps(inner, ensure_ascii=False).encode("utf-8")
 
     backend_url = get_backend_url() + "/api/v1/mcp"
+    missing = _missing_credentials_error(req_id, tool_name)
+    if missing is not None:
+        return missing
     headers = sign_request(body)
     timeout = int(os.environ.get("OPSKEEPER_TIMEOUT", "30"))
 
@@ -480,6 +542,15 @@ def main() -> int:
         else:
             try:
                 resp = handler(req)
+            except MissingCredentialsError as e:
+                # 缺 OPSKEEPER_GATEWAY_KEY 是预期的配置错误，不是 internal error。
+                # 这是兜底（backstop）：各 backend 调用点应先过 _missing_credentials_error()
+                # 以省去构造请求体；但任何绕过前置检查、直接走到 sign_request() 的路径
+                # （含将来新增的工具）都统一映射到 -32000，而不是 -32603 + traceback。
+                log.warning("rejected method=%s: %s", method, e)
+                resp = _jsonrpc_error(
+                    req.get("id"), -32000, str(e), data={"missing_env": GATEWAY_KEY_ENV},
+                )
             except Exception as e:
                 log.exception("handler failed for method=%s", method)
                 resp = {

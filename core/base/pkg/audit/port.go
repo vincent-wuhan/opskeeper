@@ -773,6 +773,20 @@ const (
 	// row is the evidence the fail-closed matrix asserts against; without
 	// it "rejected" and "silently dropped" are indistinguishable.
 	ActionPigToolCall = "pig_tool_call"
+
+	// ActionAICallDumpRead records one read of a captured LLM wire
+	// payload (ai-session-audit, spec "dump 读取需要特权与审计").
+	//
+	// It is in this closed list for the reason the IM secret-reveal row
+	// is: the dump endpoint is the control plane's second
+	// "read once, receive the secret itself" surface — the payload holds
+	// the full prompt (tool results included, pre-redaction), so the row
+	// must answer "who opened which captured request, when, and did the
+	// gate let them". Denied and failed attempts are recorded with the
+	// same action: an attempt that was refused is exactly what an
+	// investigator asks about first, and folding it into a generic
+	// read row would bury it.
+	ActionAICallDumpRead = "ai_dump_read"
 )
 
 // ResourceType buckets used in the resource_type column. Same flat-list
@@ -927,6 +941,15 @@ const (
 	// we pinned ask for" — an operator triaging a drift incident filters
 	// this bucket and must not sweep in the other two trust directions.
 	ResourcePigTool = "pig_tool"
+
+	// ResourceAICallDump names one captured LLM wire payload row
+	// (ai-session-audit D3). It is its own bucket — not chat_conversation,
+	// not agent_tool — because the permission question is different from
+	// both: a dump read is an admin-only operation whose row names the
+	// captured payload, and an operator auditing "who read raw prompts"
+	// must be able to filter to exactly those rows. The resource id is
+	// "<session_id>/<message_id>", the pair the read route carries.
+	ResourceAICallDump = "ai_call_dump"
 )
 
 // The write side: what a bounded context holds to declare that something

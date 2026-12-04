@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 export type Locale = 'zh-CN' | 'en-US';
 
-const LOCALE_STORAGE_KEY = 'opskeeper-locale';
+export const LOCALE_STORAGE_KEY = 'opskeeper-locale';
 export const LOCALE_CHANGE_EVENT = 'opskeeper-locale-change';
 
 // Mainland-CN + HK/Macau timezones. The user's effective time zone is the

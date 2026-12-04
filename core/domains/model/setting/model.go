@@ -62,6 +62,15 @@ const (
 	// even the propose-confirm ones are hidden). Unset / any other value →
 	// enabled (the default preserves existing behaviour).
 	KeyAgentWriteEnabled = "write_enabled"
+	// KeyAgentCallDumpEnabled gates raw LLM wire-payload capture
+	// (ai-session-audit D3). Default is DISABLED, and only the literal
+	// "true" enables — the same fail-safe direction as write_enabled but
+	// the stricter reading: a dump row carries full prompt text (tool
+	// results included, before redaction), so an absent row must not
+	// half-open capture. Turning it on is an admin audit action; the
+	// reader endpoint gates on the same row, so off also means
+	// already-stored dumps are unreadable via API.
+	KeyAgentCallDumpEnabled = "ai_call_dump_enabled"
 )
 
 // (CategoryGit + KeyGitGitHubToken removed HTTPS git

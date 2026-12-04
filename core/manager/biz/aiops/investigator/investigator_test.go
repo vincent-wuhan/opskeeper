@@ -27,13 +27,14 @@ import (
 // the right prompt to the wrong model, and sending a prompt with the evidence
 // missing. A counter catches neither.
 type fakeLLM struct {
-	mu        sync.Mutex
-	content   string
-	err       error
-	calls     int
-	gotMsgs   []pigai.Message
-	delay     time.Duration
-	gotModels []string
+	mu            sync.Mutex
+	content       string
+	err           error
+	calls         int
+	gotMsgs       []pigai.Message
+	delay         time.Duration
+	gotModels     []string
+	gotProviders  []string
 }
 
 func (f *fakeLLM) Complete(ctx context.Context, req pigmodel.Request) (*pigai.AssistantMessage, error) {
@@ -48,6 +49,7 @@ func (f *fakeLLM) Complete(ctx context.Context, req pigmodel.Request) (*pigai.As
 	f.calls++
 	f.gotMsgs = append([]pigai.Message(nil), req.Messages...)
 	f.gotModels = append(f.gotModels, req.Selection.Model)
+	f.gotProviders = append(f.gotProviders, string(req.Selection.Provider))
 	f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
@@ -330,5 +332,31 @@ func TestConcurrencyMultipleWorkers(t *testing.T) {
 
 	if got := len(writer.snapshot()); got != int(enqueued.Load()) {
 		t.Errorf("expected %d events, got %d", enqueued.Load(), got)
+	}
+}
+
+// TestInvestigateAsyncConfigProviderModelPassedThrough: a Config
+// prefilled from the persona binding (per-role-model-routing D3)
+// reaches the LLM request's Selection verbatim — provider and model
+// both, so the composition root's prefill is the whole story here.
+func TestInvestigateAsyncConfigProviderModelPassedThrough(t *testing.T) {
+	llmFake := &fakeLLM{content: "initial diagnosis"}
+	toolsFake := &fakeTools{bundle: json.RawMessage(`{"incident":{"id":9}}`)}
+	writer := &fakeWriter{}
+
+	inv := New(llmFake, toolsFake, writer, Config{Provider: "deepseek", Model: "deepseek-chat", Workers: 1, QueueDepth: 4}, newQuietLogger())
+	defer inv.Close()
+
+	inv.InvestigateAsync(&model.Incident{ID: 9, Rule: "cpu_high", Severity: "warning"})
+	inv.Close()
+
+	if len(llmFake.gotModels) != 1 {
+		t.Fatalf("llm calls = %d, want 1", len(llmFake.gotModels))
+	}
+	if llmFake.gotModels[0] != "deepseek-chat" {
+		t.Fatalf("model = %q, want deepseek-chat", llmFake.gotModels[0])
+	}
+	if llmFake.gotProviders[0] != "deepseek" {
+		t.Fatalf("provider = %q, want deepseek", llmFake.gotProviders[0])
 	}
 }

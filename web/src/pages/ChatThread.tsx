@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
-import { CornerDownLeft, Sparkles } from 'lucide-react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { CornerDownLeft, ScrollText, Sparkles } from 'lucide-react';
 import { ChatInput, type ModelSelection, type SubmitPayload } from '@/components/ChatInput';
 import { MessageBubble, type ConfigDraftResult } from '@/components/MessageBubble';
 import { AgentBadge } from '@/components/AgentBadge';
@@ -523,6 +523,20 @@ export default function ChatThreadPage() {
               <AgentBadge agentId={sessionAgentID} size="sm" />
               <span className="text-[11px] font-normal text-zinc-600">#{sessionId}</span>
             </span>
+          }
+          actions={
+            /* ai-session-audit 审计视图入口（D5）：跳 SessionTrace 页。
+               入口常驻——trace 端点沿 session 所有权检查（owner 或 admin），
+               无权时页面自身给出错误态；dump 抽屉入口才是按
+               capabilities.can_read_dump 隐藏的（spec 锁定在抽屉层）。 */
+            <Link
+              to={`/chat/${encodeURIComponent(sessionId)}/trace`}
+              title={tr('逐轮 token / 成本 / 耗时与原始请求', 'Per-turn tokens / cost / latency and raw requests')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 px-2.5 py-1 text-xs text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-100"
+            >
+              <ScrollText size={13} />
+              {tr('审计视图', 'Audit view')}
+            </Link>
           }
         />
 

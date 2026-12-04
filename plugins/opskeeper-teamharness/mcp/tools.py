@@ -10,6 +10,10 @@ name 取自 plugin 端的「Worker-friendly」命名空间（namespace.method）
 plugin 自实现的工具（hitl.decide / state.put / state.get）在 names.PLUGIN_NATIVE，
 tools/call 时路由到 /v1/{hitl,state}/* 不走 /v1/mcp。
 
+plugin-local eval 工具（eval.list_scenarios / eval.run / eval.get_status /
+eval.get_report）在 names.PLUGIN_LOCAL_EVAL 登记，由 mcp/eval_tools.py 在 server
+进程内处理：既不走 /v1/mcp，也不走 backend REST，不进入 NAME_REMAP。
+
 backend 实际不存在的工具（P1 TODO）已删除：
   - metric.query_range (query_promql 只 instant；range 由 worker 端缓存)
   - incident.update_status (backend 无)
@@ -222,6 +226,49 @@ TOOLS: list[dict[str, Any]] = [
                 "incident_id": {"type": "string", "minLength": 1, "maxLength": 128},
             },
             "required": ["query", "incident_id"],
+        },
+    },
+    # ── eval（plugin-local 进程内执行，不走 /v1/mcp）─────────────────────
+    {
+        "name": "eval.list_scenarios",
+        "description": "列出当前可执行的 eval 剧本（name + description）。剧本在 MCP server 进程内执行，不访问 opskeeper backend。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "eval.run",
+        "description": "异步启动一个 eval 剧本：立即返回 run_id 与初始状态，剧本在后台线程继续执行。用 eval.get_status 轮询状态、eval.get_report 取报告。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scenario": {"type": "string", "minLength": 1, "description": "剧本名，取自 eval.list_scenarios"},
+                "timeout": {"type": "number", "minimum": 0, "description": "超时秒数；超时后该次运行终态为 timeout。默认取 OPSKEEPER_EVAL_TIMEOUT"},
+            },
+            "required": ["scenario"],
+        },
+    },
+    {
+        "name": "eval.get_status",
+        "description": "按 run_id 查询 eval 运行状态快照：status（pending/running/pass/fail/timeout/error/interrupted）、已耗时秒数、已完成的剧本列表。进程重启后内存状态丢失，此时返回 -32602。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "minLength": 1, "description": "eval.run 返回的运行 ID"},
+            },
+            "required": ["run_id"],
+        },
+    },
+    {
+        "name": "eval.get_report",
+        "description": "按 run_id 取 eval 报告：JSON 主体（summary）+ markdown（summary.md）。运行中返回已完成部分并标记 still_running；结束后读 eval/reports/<run_id>/ 落盘报告。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "minLength": 1, "description": "eval.run 返回的运行 ID"},
+            },
+            "required": ["run_id"],
         },
     },
     # ── plugin native（不走 /v1/mcp，路由到 /v1/{hitl,state}/*）──────────

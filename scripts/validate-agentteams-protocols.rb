@@ -47,6 +47,10 @@ expected_tools = %w[
   hitl.decide
   incident.record
   incident.timeline
+  eval.list_scenarios
+  eval.run
+  eval.get_status
+  eval.get_report
 ]
 server = document.fetch("mcp").fetch("servers").find { |candidate| candidate.fetch("id") == "opskeeper" }
 raise "OpsKeeper MCP server is missing" if server.nil?

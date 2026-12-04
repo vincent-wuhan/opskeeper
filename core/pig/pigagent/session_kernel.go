@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/MichaelKinsy/PiG/agent"
+	"github.com/MichaelKinsy/PiG/ai"
 
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigcoding"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
@@ -64,14 +65,25 @@ type SessionKernelOptions struct {
 
 	// Models resolves the per-turn model. Required.
 	//
-	// It is the same ModelResolver Kernel takes, and the StreamOptions it
-	// returns are deliberately discarded. Those options exist only to carry
-	// an API key into a provider call the kernel makes itself; a Session
-	// asks the model for its own provider, and pigmodel's provider closure
-	// already reads the key from settings on every call. Discarding them is
-	// what removes the last OpsKeeper-shaped piece of the credential path —
-	// there is no longer a second way for a key to reach a model.
+	// The StreamOptions it returns are consumed through
+	// StreamOptionsDecorator (below) rather than discarded wholesale: since
+	// ai-session-audit the options also carry the dump transport on
+	// StreamOptions.Fetch, and the agent loop never sets Fetch itself, so
+	// dropping the options silently disabled wire capture on this path.
+	// Only Fetch is forwarded — the API key stays on the credential path it
+	// was designed for (pigmodel's provider closure re-reads it per call),
+	// which keeps the "no second way for a key to reach a model" property
+	// the original discard documented.
 	Models ModelResolver
+
+	// StreamOptionsDecorator, when non-nil, receives the per-turn
+	// StreamOptions the model resolver produced and is installed on the
+	// session so every provider request this turn makes streams through
+	// options the decorator touched. The kernel forwards only the dump
+	// transport: see Models above for why the rest of the options stay on
+	// their existing path. Nil (no decorator wired) leaves sessions exactly
+	// as pre-audit builds ran them.
+	StreamOptionsDecorator func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error)
 
 	// Deps supplies the host services for a turn. Required.
 	Deps DepsProvider
@@ -186,7 +198,7 @@ func (k *SessionKernel) Run(ctx context.Context, req ports.AgentRequest) (*TurnR
 		return nil, fmt.Errorf("pigagent: host deps: %w", err)
 	}
 
-	model, _, err := k.opts.Models.Model(ctx, req.Selection)
+	model, callOpts, err := k.opts.Models.Model(ctx, req.Selection)
 	if err != nil {
 		return nil, fmt.Errorf("pigagent: resolve model: %w", err)
 	}
@@ -231,6 +243,15 @@ func (k *SessionKernel) Run(ctx context.Context, req ports.AgentRequest) (*TurnR
 		// SessionKernelOptions.MaxIterations.
 		BeforeToolCall: []agent.BeforeToolCallHook{gate.beforeToolCall},
 		MaxRounds:      maxRounds,
+		// The resolver's Fetch — the ai-session-audit dump transport — is
+		// the one piece of callOpts this path forwards. Installed as a
+		// decorator rather than merged here because the loop builds its own
+		// options per request and would overwrite a literal; the decorator
+		// runs inside the loop's stream call, where nothing after it strips
+		// Fetch before the provider reads it. No decorator wired (host
+		// built without the dump hook) means this field stays nil and the
+		// session behaves exactly as pre-audit builds did.
+		StreamOptionsDecorator: k.streamOptionsDecorator(callOpts),
 		// An operations agent's capabilities are its own catalogue. PiG's
 		// built-in read/write/edit/bash tools are a general-purpose
 		// filesystem editor, and on a production node they are an attack
@@ -483,4 +504,43 @@ func (k *SessionKernel) LiveSessions() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return len(k.sessions)
+}
+
+// streamOptionsDecorator lifts the resolver's Fetch — the ai-session-audit
+// dump transport — into the pigcoding.Start decorator seam. Every provider
+// request the turn makes then streams through options carrying Fetch, which
+// the provider adapters consume via providerHTTPClient; nothing downstream
+// of the decorator strips it.
+//
+// Only Fetch is forwarded. The rest of the resolver's options is credential
+// and tuning surface the session path owns differently: the provider closure
+// re-reads the key per call, and retry/thinking fields are the loop's to set.
+// Forwarding only the transport is what keeps the original discard's
+// property — no second way for a key to reach a model — while no longer
+// discarding the one field the session path was silently missing.
+func (k *SessionKernel) streamOptionsDecorator(callOpts ai.StreamOptions) func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error) {
+	if k.opts.StreamOptionsDecorator != nil {
+		// A host-supplied decorator composes around the resolver's: it sees
+		// options that already carry Fetch and can add or override further.
+		host := k.opts.StreamOptionsDecorator
+		return func(ctx context.Context, model *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error) {
+			if callOpts.Fetch != nil && options.Fetch == nil {
+				options.Fetch = callOpts.Fetch
+			}
+			return host(ctx, model, options)
+		}
+	}
+	if callOpts.Fetch == nil {
+		// No hook installed at the registry (flag off, or a provider whose
+		// wire the transport does not cover): nil keeps the session's stream
+		// path byte-for-byte as pre-audit builds ran it.
+		return nil
+	}
+	fetch := callOpts.Fetch
+	return func(_ context.Context, _ *ai.Model, options ai.StreamOptions) (ai.StreamOptions, error) {
+		if options.Fetch == nil {
+			options.Fetch = fetch
+		}
+		return options, nil
+	}
 }

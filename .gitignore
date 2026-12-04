@@ -175,3 +175,4 @@ plugins/opskeeper-teamharness/eval/reports/
 
 # codegraph 本地 daemon 的 PID/套接字状态,含私有路径,不得入版本库
 .codegraph/daemon.pid
+cmd/opskeeper/opskeeper

@@ -584,16 +584,22 @@ function AgentDetailModal({
           )}
         </DetailSection>
 
-        {(agent.model || (agent.max_turns ?? 0) > 0) && (
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-zinc-500">
-            {agent.model && (
-              <span>{tr('模型', 'Model')}: <span className="font-mono text-zinc-300">{agent.model}</span></span>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-zinc-500">
+          <span>
+            {tr('模型', 'Model')}:{' '}
+            {agent.model || agent.provider ? (
+              <span className="font-mono text-zinc-300">
+                {agent.provider ? `${agent.provider}/` : ''}
+                {agent.model || ''}
+              </span>
+            ) : (
+              tr('跟随会话', 'follows session')
             )}
-            {(agent.max_turns ?? 0) > 0 && (
-              <span>{tr('最大轮数', 'Max turns')}: <span className="text-zinc-300">{agent.max_turns}</span></span>
-            )}
-          </div>
-        )}
+          </span>
+          {(agent.max_turns ?? 0) > 0 && (
+            <span>{tr('最大轮数', 'Max turns')}: <span className="text-zinc-300">{agent.max_turns}</span></span>
+          )}
+        </div>
       </div>
     </Modal>
   );
@@ -653,6 +659,7 @@ function AgentEditor({
   const [systemPrompt, setSystemPrompt] = useState(base?.system_prompt ?? '');
   const [allowedTools, setAllowedTools] = useState<string[]>(base?.tools ?? []);
   const [model, setModel] = useState(base?.model ?? '');
+  const [provider, setProvider] = useState(base?.provider ?? '');
   const [maxTurns, setMaxTurns] = useState<number>(base?.max_turns ?? 0);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -673,6 +680,7 @@ function AgentEditor({
         system_prompt: systemPrompt.trim(),
         allowed_tools: allowedTools.length > 0 ? allowedTools : undefined,
         model: model.trim() || undefined,
+        provider: provider.trim() || undefined,
         max_turns: maxTurns > 0 ? maxTurns : undefined,
       };
       if (mode === 'create') {
@@ -812,13 +820,22 @@ function AgentEditor({
           </div>
         </Field>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-3">
           <Field label={tr('模型', 'Model')}>
             <input
               type="text"
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder={tr('留空 = 继承', 'Empty = inherit')}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
+            />
+          </Field>
+          <Field label={tr('Provider', 'Provider')}>
+            <input
+              type="text"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+              placeholder={tr('留空 = 自动解析', 'Empty = auto-resolve')}
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
             />
           </Field>

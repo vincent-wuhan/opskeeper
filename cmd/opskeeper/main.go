@@ -109,6 +109,7 @@ import (
 	manageredgedata "github.com/vincent-wuhan/opskeeper/core/manager/data/edge/store"
 	managertopologydata "github.com/vincent-wuhan/opskeeper/core/manager/data/topology/store"
 	managermodelalert "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
+	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigcoding"
@@ -136,6 +137,7 @@ import (
 	managersettingdata "github.com/vincent-wuhan/opskeeper/core/domains/data/setting/store"
 	settingmodel "github.com/vincent-wuhan/opskeeper/core/domains/model/setting"
 	aiopsinvestigator "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/investigator"
+	aiopsdumpsink "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/dumpsink"
 	managerbizaiopsmentions "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/mentions"
 	aiopstoolsbase "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	aiopstoolsdec "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
@@ -1051,9 +1053,55 @@ func main() {
 	// the manager has a /metrics endpoint. It is also the only layer that
 	// knows the provider id and model id -- those are the output of
 	// resolution -- so this is the first place the numbers exist.
+	var modelRegistryOpts []pigmodel.RegistryOption
+	modelRegistryOpts = append(modelRegistryOpts, pigmodel.WithCallObserver(prom.ObserveLLMCall))
+	// The dump hook is installed only when the admin flag is on at boot.
+	// The flag is re-read per turn through the hook itself, so flipping the
+	// setting takes effect on the next LLM call without a restart — but the
+	// wrapper client is only built when the hook was installed at
+	// construction, so a boot with the flag off runs the byte-identical
+	// no-hook path the spec pins ("默认不捕获"). A restart is therefore
+	// needed to START capturing after a flag flip from off, while turning
+	// capture off takes effect immediately. That asymmetry is deliberate:
+	// the default path must not grow a transport layer it never uses, and
+	// an audit feature that silently degrades to "no dumps" on a missed
+	// flag is preferable to one that silently starts capturing.
+	if dumpOn := settingSvc.AgentCallDumpEnabled(rootCtx); dumpOn {
+		// The dump sink is built only when the flag is on at boot, on the
+		// same asymmetry as the hook install below: a boot with the flag
+		// off never constructs a writer goroutine, a queue, or a repo —
+		// the default path grows nothing. Flipping to off at runtime
+		// stops *capture* (the hook re-checks) but the writer and its
+		// hourly sweeper stay alive so queued dumps still flush and
+		// already-stored rows still age out on TTL (design D3: 关闭开关
+		// 时已落数据按 TTL 自然过期). The write itself is async —
+		// Capture enqueues and returns, because the hook runs inside
+		// RoundTrip and any synchronous write would put its latency on
+		// every LLM call. See biz/aiops/dumpsink for the queue/drop
+		// policy.
+		dumpSink := aiopsdumpsink.New(manageraiopsdata.NewDumpSinkRepo(db), aiopsdumpsink.Config{}, log)
+		defer dumpSink.Close()
+		modelRegistryOpts = append(modelRegistryOpts, pigmodel.WithDumpHook(func(ctx context.Context, meta pigmodel.DumpMeta, payload []byte) {
+			// The flag is consulted inside the hook so a flip to off
+			// stops capture mid-flight, and so the hook body stays the
+			// one place that decides whether a payload is stored.
+			if !settingSvc.AgentCallDumpEnabled(ctx) {
+				return
+			}
+			// Status is ok and duration unmeasured by construction: the
+			// hook fires inside RoundTrip, before the response exists,
+			// so nothing here can know the send's outcome or its
+			// latency. Claiming otherwise would be the dishonest zero
+			// the usage columns refuse to write — the columns stay NULL
+			// and the row attests only "these bytes were captured for
+			// this send".
+			dumpSink.Capture(ctx, meta, payload, aiopsmodel.DumpStatusOK, 0, false)
+		}))
+		log.Info("llm: ai call dump capture armed (admin flag on); payloads persist to ai_call_dumps with 7-day TTL")
+	}
 	modelRegistry := pigmodel.NewRegistry(
 		llmpig.SettingsSource(llmSettingsResolver),
-		pigmodel.WithCallObserver(prom.ObserveLLMCall),
+		modelRegistryOpts...,
 	)
 	// Close the cached transports on the way out. Without this a rolling
 	// restart leaks one connection pool per provider until the process
@@ -2232,7 +2280,7 @@ func main() {
 	// buildAIOpsRuntime now consumes these registries instead of
 	// building its own; the chat coordinator + worker dispatch references
 	// the same in-memory instances we hand to aiopsHandler below.
-	bootstrapSkillReg, bootstrapAgentReg := loadBootstrapRegistries(log)
+	bootstrapSkillReg, bootstrapAgentReg := loadBootstrapRegistries(log, modelView)
 
 	var (
 		aiopsRuntime managersvcaiops.RuntimeHandler
@@ -2261,12 +2309,13 @@ func main() {
 	var readerGate ports.SensitivityGate
 	if kernel.UsesChatRuntime() {
 		rt, rterr := buildAIOpsRuntime(rootCtx, cfg, llmClient, toolsReg, aiopsRepo, fbClient, edgeUC, deviceUC, reg, log, bootstrapSkillReg, bootstrapAgentReg, llmSettingsResolver, kernelWiring{
-			Kernel:      kernel,
-			Models:      modelRegistry,
-			Gate:        kernelGate,
-			Audit:       auditUC,
-			PiGRuntime:  pigRuntime,
-			Sensitivity: readerGate,
+			Kernel:                 kernel,
+			Models:                 modelRegistry,
+			Gate:                   kernelGate,
+			Audit:                  auditUC,
+			PiGRuntime:             pigRuntime,
+			Sensitivity:            readerGate,
+			StreamOptionsDecorator: modelRegistry.StreamOptionsDecorator(),
 		}, dailyBudget)
 		if rterr != nil {
 			log.Warn("aiops runtime build failed — falling back to legacy kernel", slog.Any("err", rterr))
@@ -2407,6 +2456,7 @@ func main() {
 		userAgentRepo := manageraiopsdata.NewUserAgentRepo(db)
 		userAgentSvc := managersvcaiops.NewUserAgentService(userAgentRepo, bootstrapAgentReg,
 			log.With(slog.String("comp", "user-agent")))
+		userAgentSvc.SetBindingCatalog(modelView)
 		if hErr := userAgentSvc.HydrateRegistry(rootCtx); hErr != nil {
 			log.Warn("user-agent: hydrate registry failed", slog.Any("err", hErr))
 		}
@@ -2417,6 +2467,16 @@ func main() {
 	// own Mention type to keep the agent package dep-light; an adapter
 	// shuttles between the two shapes here at the wiring site.
 	aiopsAgent.SetMentionResolver(mentionResolverAdapter{inner: mentionSearcher})
+	// ai-session-audit (tasks 3.1/3.2 integration): the trace read
+	// surface auto-wired through NewHandler's TraceService check needs
+	// its dump seam filled in — the reader (storage wave, SINK) and the
+	// live flag provider (settings). Both nil-safe: unwired reads as
+	// flag-off, the dump endpoint 404s, trace capabilities report
+	// dump_enabled=false. The flag provider re-reads the setting per
+	// request so an admin flip takes effect without a restart, matching
+	// the hook-side re-check on the capture path.
+	aiopsSvc.SetDumpReader(managersvcaiops.NewServiceDumpReader(manageraiopsdata.NewCallDumpRepo(db)))
+	aiopsSvc.SetDumpFlagProvider(settingSvc.AgentCallDumpEnabled)
 	// Mirror the same wiring on the new graph kernel runtime when it
 	// was successfully constructed. Same searcher, two adapter shapes
 	// — see the type definitions at the bottom of this file.
@@ -2441,19 +2501,32 @@ func main() {
 	// Both share the alert.Investigator interface and chain via
 	// investigatorChain so each new-fire fans out to both. Either side
 	// can be nil — the chain skips nil.
+	// Persona-binding prefill (per-role-model-routing D3): the
+	// incident-investigator persona's validated binding routes the
+	// background diagnosis paths. Env overrides stay the most explicit
+	// statement and win; persona binding comes next; empty falls through
+	// to the live router default. The registry already validated the
+	// binding at load, so a miss here is "unbound", not "broken".
+	invBindingProvider, invBindingModel := personaBindingFor(bootstrapAgentReg, "incident-investigator")
+
 	var legacyInv managerbizalert.Investigator
 	if llmSync.Default() != "" {
 		legacy := aiopsinvestigator.New(
 			llmClient,
 			toolsReg,
 			alertRepo,
-			aiopsinvestigator.Config{},
+			aiopsinvestigator.Config{
+				Provider: invBindingProvider,
+				Model:    invBindingModel,
+			},
 			log,
 		)
 		defer legacy.Close()
 		legacyInv = legacy
 		log.Info("alert: legacy AI initial-diagnosis investigator wired",
-			slog.String("model_source", "llm_default"))
+			slog.String("model_source", invModelSource(invBindingProvider, invBindingModel)),
+			slog.String("provider", invBindingProvider),
+			slog.String("model", invBindingModel))
 	} else {
 		log.Info("alert: legacy AI investigator disabled (no LLM provider)")
 	}
@@ -2484,8 +2557,8 @@ func main() {
 			// <provider>_default_model the home-page picker writes and
 			// invalidateLLMRouter refreshes. Env vars remain an explicit
 			// operator override for rare cases.
-			sumProvider := os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_PROVIDER")
-			sumModel := os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_MODEL")
+			sumProvider := firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_PROVIDER"), invBindingProvider)
+			sumModel := firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_SUMMARIZER_MODEL"), invBindingModel)
 			rcaInvConcrete = investigator.NewUsecase(invRepo, investigationRunner{runtime: concreteRt}, llmClient, investigator.Config{
 				Enabled:            true,
 				MinSeverity:        firstNonEmpty(os.Getenv("OPSKEEPER_INVESTIGATOR_MIN_SEVERITY"), "warning"),
@@ -4245,6 +4318,37 @@ func main() {
 		})
 	}
 
+	// ai_call_dumps TTL sweeper (ai-session-audit D3, task 2.5): deletes
+	// dump rows whose expires_at has passed. Hourly cadence — a 7-day TTL
+	// leaves hours of slack between sweeps, so rows die at most ~1h past
+	// their deadline and the sweep itself is one indexed range delete.
+	// Runs unconditionally rather than only when the capture flag is on:
+	// rows outlive a runtime flag flip by design (关掉开关后已落数据按
+	// TTL 自然过期), so the sweeper must outlive the flag too or the
+	// last captured payloads would persist forever. A fresh boot with
+	// the flag off simply finds an empty table and deletes nothing.
+	// dbx-backed delete through the dumpsink repo, same connection pool
+	// as every aiops table.
+	{
+		dumpSweeper := aiopsdumpsink.NewSweeper(manageraiopsdata.NewDumpSinkRepo(db), log.With(slog.String("comp", "ai-dumpsink")))
+		eg.Go(func() error {
+			// One sweep at boot: rows left behind by a previous process
+			// (crash, or a flag flipped off then a restart) should not
+			// wait an hour to start dying.
+			dumpSweeper.Sweep(egCtx)
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-egCtx.Done():
+					return nil
+				case <-t.C:
+					dumpSweeper.Sweep(egCtx)
+				}
+			}
+		})
+	}
+
 	// Device presence reconciler: per-event MarkOnline/MarkOffline can't
 	// flip a device offline when its edge no longer exists (hard delete) or
 	// re-registered under a new fingerprint, and a manager restart while an
@@ -5215,7 +5319,7 @@ func (s agentRegistryShim) HasAgent(name string) bool {
 //	OPSKEEPER_BUILTIN_AGENTS_ROOT  default ./agents
 //	OPSKEEPER_BUILTIN_SKILLS_ROOT  default ./skills
 //	OPSKEEPER_SKILLS_ROOT          default /var/lib/opskeeper/skills (marketplace mutable root)
-func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry, *aiopschatruntime.AgentRegistry) {
+func loadBootstrapRegistries(log *slog.Logger, modelCatalog *llmpig.CatalogView) (*aiopschatruntime.SkillRegistry, *aiopschatruntime.AgentRegistry) {
 	builtinSkillsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_BUILTIN_SKILLS_ROOT"), "./skills")
 	builtinAgentsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_BUILTIN_AGENTS_ROOT"), "./agents")
 	marketplaceSkillsRoot := firstNonEmpty(os.Getenv("OPSKEEPER_SKILLS_ROOT"), "/var/lib/opskeeper/skills")
@@ -5232,6 +5336,17 @@ func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry,
 	}
 	skillReg.AddAll(loadRes.Skills)
 	agentReg.AddAll(loadRes.Agents)
+	// Persona model-binding validation (per-role-model-routing D2):
+	// a binding that names an unknown provider or an unoffered model
+	// degrades here — before any spawn can fail on it — and leaves a
+	// warning the log loop below already knows how to surface.
+	for _, ag := range loadRes.Agents {
+		res := aiopschatruntime.ResolvePersonaBinding(modelCatalog, ag.Name, "agents/"+ag.Name, ag.Provider, ag.Model)
+		if res.Warning != nil {
+			ag.Provider, ag.Model = res.Provider, res.Model
+			agentReg.AddWarnings([]aiopschatruntime.LoadWarning{*res.Warning})
+		}
+	}
 	skillReg.AddWarnings(loadRes.Warnings)
 	log.Info("chatruntime: loaded skills + agents",
 		slog.Int("skills", len(loadRes.Skills)),
@@ -5246,6 +5361,33 @@ func loadBootstrapRegistries(log *slog.Logger) (*aiopschatruntime.SkillRegistry,
 			slog.String("path", w.Path), slog.String("code", w.Code), slog.String("reason", w.Reason))
 	}
 	return skillReg, agentReg
+}
+
+// personaBindingFor reads a persona's (already validated at load)
+// provider/model binding from the registry. Empty strings mean
+// unbound — the caller routes with the inherited or default model
+// (per-role-model-routing D3). A missing persona is not an error:
+// deployments can rename or drop personas, and the investigator's
+// zero-config wiring must keep working when they do.
+func personaBindingFor(reg *aiopschatruntime.AgentRegistry, name string) (provider, model string) {
+	if reg == nil {
+		return "", ""
+	}
+	ag, ok := reg.ByName(name)
+	if !ok || ag == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(ag.Provider), strings.TrimSpace(ag.Model)
+}
+
+// invModelSource labels where an investigator's model choice came
+// from, for the wiring log lines. persona-bound when the persona
+// named both halves; llm_default when it named neither.
+func invModelSource(provider, model string) string {
+	if provider != "" || model != "" {
+		return "persona_binding"
+	}
+	return "llm_default"
 }
 
 // kernelWiring groups the extras the PiG loop needs.
@@ -5279,6 +5421,16 @@ type kernelWiring struct {
 	// through. Optional: nil leaves the chain ungated, which is a deployment
 	// with no Data-Guard tiers rather than one where everything is permitted.
 	Sensitivity ports.SensitivityGate
+	// StreamOptionsDecorator lifts the registry's per-turn dump transport
+	// (StreamOptions.Fetch, ai-session-audit D3) into the SDK session's
+	// provider requests — the seam the session loop never sets on its own.
+	// Built here from the concrete registry the wiring already carries;
+	// ModelResolver, the kernel's own seam, is deliberately too narrow to
+	// expose it. Nil (no dump hook installed) leaves the session path
+	// exactly as pre-audit builds ran it. pigai.Model/StreamOptions are the
+	// same types the kernel's own decorator field spells — aliases, not
+	// projections — so the function passes through unchanged.
+	StreamOptionsDecorator func(ctx context.Context, model *pigai.Model, options pigai.StreamOptions) (pigai.StreamOptions, error)
 }
 
 // buildAIOpsRuntime builds the chatruntime.Runtime when
@@ -5501,16 +5653,17 @@ func buildAIOpsRuntime(
 			kernelBudget = dailyBudget
 		}
 		k, kerr := newAgentKernel(agentKernelInput{
-			Models:     wiring.Models,
-			Gate:       wiring.Gate,
-			Sessions:   sessions,
-			Audit:      wiring.Audit,
-			Budget:     kernelBudget,
-			Model:      cfg.OpenAI.Model,
-			Driver:     wiring.Kernel,
-			PiGRuntime: wiring.PiGRuntime,
-			Logger:     log.With(slog.String("comp", "agentkernel")),
-			Registerer: reg,
+			Models:                 wiring.Models,
+			Gate:                   wiring.Gate,
+			Sessions:               sessions,
+			Audit:                  wiring.Audit,
+			Budget:                 kernelBudget,
+			Model:                  cfg.OpenAI.Model,
+			Driver:                 wiring.Kernel,
+			PiGRuntime:             wiring.PiGRuntime,
+			Logger:                 log.With(slog.String("comp", "agentkernel")),
+			Registerer:             reg,
+			StreamOptionsDecorator: wiring.StreamOptionsDecorator,
 			// Same ceiling the graph path uses; a persona may lower it.
 			MaxIterations: 30,
 			AfterAssistantRow: func(sessionID, messageID string) {

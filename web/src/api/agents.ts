@@ -14,6 +14,8 @@ export type AgentSummary = {
   disallowed_tools?: string[];
   permission_mode?: string;
   model?: string;
+  /** 绑定的 provider；空 = 跟随会话/默认。 */
+  provider?: string;
   max_turns?: number;
   system_prompt?: string;
   critical_reminder?: string;
@@ -33,6 +35,7 @@ export type UserAgentInput = {
   disallowed_tools?: string[];
   permission_mode?: string;
   model?: string;
+  provider?: string;
   max_turns?: number;
 };
 

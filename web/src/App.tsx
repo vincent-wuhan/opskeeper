@@ -7,6 +7,9 @@ import { useAuth } from '@/store/auth';
 const LoginPage = lazy(() => import('@/pages/Login'));
 const HomePage = lazy(() => import('@/pages/Home'));
 const ChatThreadPage = lazy(() => import('@/pages/ChatThread'));
+// ai-session-audit 审计视图（D5）：新组件，非 ChatThread 改造；两视图
+// 共享同一 trace 数据源端点。
+const SessionTracePage = lazy(() => import('@/pages/SessionTrace'));
 const EdgesPage = lazy(() => import('@/pages/Edges'));
 const EdgeDetailPage = lazy(() => import('@/pages/EdgeDetail'));
 const DeviceShellPage = lazy(() => import('@/pages/DeviceShell'));
@@ -120,6 +123,10 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/chat/:sessionId" element={<ChatThreadPage />} />
+        {/* ai-session-audit：会话审计视图（逐轮 token/成本/耗时 + dump
+            抽屉 + 子代理下钻）。挂在 /chat 命名空间下——审计对象是具体
+            会话，与 ChatThread 同域，入口由 ChatThread 页头按钮进入。 */}
+        <Route path="/chat/:sessionId/trace" element={<SessionTracePage />} />
         {/* /edges is the legacy route, kept as an alias to /devices for
             backward-compatible bookmarks; the canonical name post-split
             is /devices. */}

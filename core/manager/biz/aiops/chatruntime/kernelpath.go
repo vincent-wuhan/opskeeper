@@ -194,6 +194,12 @@ func (rt *Runtime) runKernelTurn(ctx context.Context, req *Request, t kernelTurn
 		Usage:      res.Usage,
 		Iterations: res.Iterations,
 	}
+	// The kernel surface's the final answer's provider request id (empty
+	// when the provider gave none). It rides the Reply rather than the
+	// persisted row here because the committed row is read from the sink's
+	// frame below; the service layer that fans the Reply into the HTTP DTO
+	// is the consumer of the audit handle.
+	requestID := res.RequestID
 	content := res.Content
 	// The committed row is the better source for the terminal frame: it is
 	// what a reload will render, and the console updates the bubble it opened
@@ -227,6 +233,14 @@ func (rt *Runtime) runKernelTurn(ctx context.Context, req *Request, t kernelTurn
 		Role:      aiopsmodel.RoleAssistant,
 		Content:   &content,
 		CreatedAt: createdAt,
+	}
+	// The provider request id rides the in-memory message for the DTO
+	// layer. This struct is not re-persisted — the kernel's Persister
+	// already wrote the committed row, request_id included — so the field
+	// is purely the hand-off shape; empty stays nil, the same
+	// absent-vs-present rule the stored column follows.
+	if requestID != "" {
+		reply.Message.RequestID = &requestID
 	}
 	emit(Event{Type: EventDone, Done: reply})
 	return reply, nil

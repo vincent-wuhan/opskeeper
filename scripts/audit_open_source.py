@@ -102,6 +102,13 @@ DECOY_CREDENTIALS = {
         "letters, so it cannot be a live token, and the exemption is by exact "
         "match -- another ghp_ value in either file is still reported."
     ),
+    "sk-sentinel-BACKSTOP-MUST-NOT-LOG": (
+        "a sentinel, not a credential: plugins/opskeeper-teamharness/mcp/"
+        "test_no_credentials.py plants it to assert the MCP server never logs "
+        "or forwards a gateway key when credentials are missing. The exemption "
+        "is by exact match -- any other sk- value in that file is still "
+        "reported, and a live key dropped into the same test is still caught."
+    ),
 }
 
 

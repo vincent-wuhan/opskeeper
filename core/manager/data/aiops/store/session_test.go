@@ -243,3 +243,176 @@ func TestListByParent(t *testing.T) {
 		t.Errorf("empty parentID: want empty non-nil slice, got %v", empty)
 	}
 }
+
+// intp is the int counterpart of strp.
+func intp(v int) *int { return &v }
+
+// TestMessageAuditColumnsNULLSemantics is the store-side honest-empty-value
+// test (ai-session-audit task 1.5, spec "旧行保持诚实空值"). It drives the
+// real GORM+SQLite round trip, which the biz-layer fake cannot: NULL must
+// survive INSERT (write-path leaves the pointer nil), SELECT (scanner does
+// not coerce NULL into 0), and the audit aggregation path — for both rows
+// written after the migration and rows that predate it.
+//
+// A pointer column that came back 0 here would let the console show "cost
+// nothing" for a turn nobody priced; NULL is the only value that reads as
+// "no data".
+func TestMessageAuditColumnsNULLSemantics(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	s := &model.Session{UserID: 1, Title: "audit-null", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := repo.CreateSession(ctx, s); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// An "old" assistant row: written the way the pre-audit write path
+	// wrote them — Model/Prompt/Completion set, the new columns untouched.
+	oldContent := "pre-migration answer"
+	oldRow := &model.Message{
+		SessionID: s.ID, Role: model.RoleAssistant, Content: &oldContent,
+		Model: strp("glm-4-plus"), PromptTokens: intp(120), CompletionTokens: intp(80),
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := repo.AppendMessage(ctx, oldRow); err != nil {
+		t.Fatalf("AppendMessage old row: %v", err)
+	}
+
+	// A new-shape row with the full audit set, proving the columns that ARE
+	// written survive the round trip intact (NULL handling must not swallow
+	// real values either).
+	cacheRead, cacheWrite, reportedTotal := 300, 25, 465
+	cost := 0.0123
+	var duration int64 = 812
+	newContent := "audited answer"
+	newRow := &model.Message{
+		SessionID: s.ID, Role: model.RoleAssistant, Content: &newContent,
+		Model: strp("claude-opus"), PromptTokens: intp(100), CompletionTokens: intp(40),
+		CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite,
+		ReportedTotalTokens: &reportedTotal, CostUSD: &cost, DurationMs: &duration,
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := repo.AppendMessage(ctx, newRow); err != nil {
+		t.Fatalf("AppendMessage new row: %v", err)
+	}
+
+	msgs, err := repo.ListMessages(ctx, s.ID, 0)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("ListMessages = %d rows, want 2", len(msgs))
+	}
+	var gotOld, gotNew *model.Message
+	for _, m := range msgs {
+		if m.Content == nil {
+			continue
+		}
+		switch *m.Content {
+		case oldContent:
+			gotOld = m
+		case newContent:
+			gotNew = m
+		}
+	}
+	if gotOld == nil || gotNew == nil {
+		t.Fatalf("round trip lost rows: %+v", msgs)
+	}
+
+	// Old row: every audit column NULL, never 0.
+	if gotOld.CacheReadTokens != nil {
+		t.Errorf("old row cache_read_tokens = %d, want NULL", *gotOld.CacheReadTokens)
+	}
+	if gotOld.CacheWriteTokens != nil {
+		t.Errorf("old row cache_write_tokens = %d, want NULL", *gotOld.CacheWriteTokens)
+	}
+	if gotOld.ReportedTotalTokens != nil {
+		t.Errorf("old row reported_total_tokens = %d, want NULL", *gotOld.ReportedTotalTokens)
+	}
+	if gotOld.CostUSD != nil {
+		t.Errorf("old row cost_usd = %v, want NULL", *gotOld.CostUSD)
+	}
+	if gotOld.DurationMs != nil {
+		t.Errorf("old row duration_ms = %d, want NULL", *gotOld.DurationMs)
+	}
+	if gotOld.RequestID != nil {
+		t.Errorf("old row request_id = %q, want NULL", *gotOld.RequestID)
+	}
+
+	// New row: written values come back unchanged.
+	if gotNew.CacheReadTokens == nil || *gotNew.CacheReadTokens != 300 {
+		t.Errorf("new row cache_read_tokens = %v, want 300", gotNew.CacheReadTokens)
+	}
+	if gotNew.CacheWriteTokens == nil || *gotNew.CacheWriteTokens != 25 {
+		t.Errorf("new row cache_write_tokens = %v, want 25", gotNew.CacheWriteTokens)
+	}
+	if gotNew.ReportedTotalTokens == nil || *gotNew.ReportedTotalTokens != 465 {
+		t.Errorf("new row reported_total_tokens = %v, want 465", gotNew.ReportedTotalTokens)
+	}
+	if gotNew.CostUSD == nil || *gotNew.CostUSD != 0.0123 {
+		t.Errorf("new row cost_usd = %v, want 0.0123", gotNew.CostUSD)
+	}
+	if gotNew.DurationMs == nil || *gotNew.DurationMs != 812 {
+		t.Errorf("new row duration_ms = %v, want 812", gotNew.DurationMs)
+	}
+
+	// The aggregation query (SumTokensSince feeds the usage dashboard)
+	// counts the NULL-token old row too, with COALESCE folding NULL to 0
+	// inside the SUM. Aggregations are the one place 0 is the honest
+	// reading of "nothing observed"; asserted so a future change that
+	// drops the COALESCE (making the SUM itself NULL and the whole day's
+	// dashboard disappear) fails here. The since window is anchored to the
+	// rows' own created_at rather than time.Now: glebarez/sqlite stores
+	// the column without timezone, and a Go-side time.Time bound can land
+	// on the far side of that conversion.
+	sums, err := repo.SumTokensSince(ctx, time.Now().UTC().Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("SumTokensSince: %v", err)
+	}
+	if sums.PromptTokens != 220 { // 120 (old) + 100 (new)
+		t.Errorf("SumTokensSince prompt = %d, want 220", sums.PromptTokens)
+	}
+	if sums.Requests != 2 {
+		t.Errorf("SumTokensSince requests = %d, want 2", sums.Requests)
+	}
+}
+
+// TestMigrateAuditColumnsIdempotent replays Migrate on a database that
+// already has the audit columns and pre-existing rows, then re-reads the
+// rows. Startup runs AutoMigrate on every boot; a replay that coerced NULL
+// to a default or re-created the table would rewrite audit history.
+func TestMigrateAuditColumnsIdempotent(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	s := &model.Session{UserID: 1, Title: "replay", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := repo.CreateSession(ctx, s); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	content := "row before replay"
+	if err := repo.AppendMessage(ctx, &model.Message{
+		SessionID: s.ID, Role: model.RoleAssistant, Content: &content, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+
+	if err := Migrate(repo.db); err != nil {
+		t.Fatalf("Migrate replay: %v", err)
+	}
+
+	msgs, err := repo.ListMessages(ctx, s.ID, 0)
+	if err != nil {
+		t.Fatalf("ListMessages after replay: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("replay left %d rows, want 1", len(msgs))
+	}
+	m := msgs[0]
+	if m.CacheReadTokens != nil || m.CostUSD != nil || m.DurationMs != nil || m.RequestID != nil {
+		t.Errorf("replay changed audit columns: cache=%v cost=%v duration=%v request_id=%v, want all NULL",
+			m.CacheReadTokens, m.CostUSD, m.DurationMs, m.RequestID)
+	}
+	if m.Content == nil || *m.Content != content {
+		t.Errorf("replay lost row content: %+v", m.Content)
+	}
+}

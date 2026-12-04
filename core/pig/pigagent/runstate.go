@@ -454,6 +454,7 @@ func (r *runState) result(messages []agent.AgentMessage) *TurnResult {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if asst := messages[i].Assistant; asst != nil {
 			res.Reply = asst
+			res.RequestID = asst.ResponseID
 			// Stripped here too, not just in toPortsMessage and the
 			// Mapper. Those two cover the paths that reach an operator —
 			// the console stream and the chat_messages row — but the
