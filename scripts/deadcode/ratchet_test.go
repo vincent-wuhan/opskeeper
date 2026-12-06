@@ -444,10 +444,21 @@ import (
 // ai-observability ledger，在途）。test-only +1 是 wire 层 omitempty 锁定
 // 测试（TestTraceJSON_NullTurnOmitsFields）的辅助 fixture。全部按闸门
 // 第三条如实上调；接线/消费方落地后回调。
+//
+// 931 → 951 / 622 → 630 / 309 → 321：ai-observability 账本核心切片
+// （PR #162）。+20/+8/+12 的构成：usagewriter 写入端口（队列/flusher/
+// 批量语义的导出面，消费者是 main.go 装配根——先行落地）、otelgenai
+// 双写的 ledger 三文件（LedgerSink 接口 + capture/classify，消费方是
+// flag 开启时的装配根）、query API handler 与 service 聚合族（HTTP 入口
+// + admin gate，消费方是控制台——在途）、UsageIdentity ctx 传播族
+//（basetool 再导出 + domain 值类型，chat 之外的两条路径接线在途）、
+// usagerecon 三类自检纯函数（闸门测试自身即消费方，test-only +12 的
+// 大头）。全部按闸门第三条如实上调；ledger 消费端页（成本看板）与
+// investigator/loop 身份接线落地时回调。
 const (
-	unreachableBudget    = 931
-	deadSymbolBudget     = 622
-	testOnlySymbolBudget = 309
+	unreachableBudget    = 951
+	deadSymbolBudget     = 630
+	testOnlySymbolBudget = 321
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
