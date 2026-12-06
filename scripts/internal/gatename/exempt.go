@@ -12,6 +12,7 @@ package gatename
 var NotRun = map[string]string{
 	"version-check":         "a release-time assertion, not a per-push one: it compares RELEASE_VERSION.json's web_hash and teamharness_source_tree against `git rev-parse HEAD:<tree>`, so it can only be green on the commit that was actually signed. It is not unwired, it is wired in .github/workflows/release.yml where those comparisons mean something; NotInCI already carries the same reasoning in prose (decisions 166, 348)",
 	"mysql-migration-check": "it needs a live MySQL to migrate and roll back against (OPSKEEPER_TEST_MYSQL_DSN), and the per-push job deliberately runs no database container; the same property is covered for the other engines by the gates that do run. Wiring it into a job with a MySQL service is a real change to the pipeline, not a line in this table (decision 348)",
+	"usage-ledger-check":    "the ledger recon invariants (attempt-chain continuity, token-vs-reported consistency, coverage drift) are asserted per-push by the unit tests in biz/aiops/usagerecon that the CI test job already runs; the make target is the same checks as a standalone operator invocation (a cron-shaped entry the 3.3 wiring would call), so running it per-push would execute the identical assertions twice against the same tree",
 }
 
 // SelfExempt is what checks gates without being a gate the plan promises.
