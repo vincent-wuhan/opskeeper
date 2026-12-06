@@ -18,3 +18,29 @@ func freePort() (int, error) {
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
+
+// freePorts picks n distinct free ports. The naive loop — one freePort
+// per call — can hand out the same port twice: each call binds :0, notes
+// the port, closes, and the kernel's ephemeral reuse (especially under
+// the arm64 runner's tighter ephemeral ranges and faster timewait
+// recycling) hands the second call the port the first just released.
+// The manager then binds http_addr and metrics_addr to the same port and
+// the second Listen dies with "address already in use" — CI failure
+// 47604363230 (PR #162), where http_addr == metrics_addr == 46611 in the
+// manager's own startup log.
+func freePorts(n int) ([]int, error) {
+	ports := make([]int, 0, n)
+	seen := make(map[int]bool, n)
+	for len(ports) < n {
+		p, err := freePort()
+		if err != nil {
+			return nil, err
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		ports = append(ports, p)
+	}
+	return ports, nil
+}

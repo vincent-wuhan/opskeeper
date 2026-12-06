@@ -136,14 +136,11 @@ func Start(t *testing.T, opts ...Option) *Env {
 	}
 	t.Cleanup(env.Stop)
 
-	port, err := freePort()
+	ports, err := freePorts(2)
 	if err != nil {
-		t.Fatalf("testenv: pick free port: %v", err)
+		t.Fatalf("testenv: pick free ports: %v", err)
 	}
-	metricsPort, err := freePort()
-	if err != nil {
-		t.Fatalf("testenv: pick free metrics port: %v", err)
-	}
+	port, metricsPort := ports[0], ports[1]
 	env.httpBase = fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	// The upstream the manager's OpenAI provider resolves to. It is the fake
