@@ -187,6 +187,13 @@ func TestProcessDriverCancelsIsolatedProcess(t *testing.T) {
 
 // TestProcessDriverEmitsTerminalWhenParentContextCancelsWhileStreaming 覆盖
 // 事件通道拥塞时父上下文取消的终态兜底路径。
+//
+// 断言"最终收到 Cancelled 终态"而非"恰好两事件且末位是 Cancelled"：
+// MaxEvents=1 时 channel 容量 2，heartbeat 的发送 select 与
+// launchCtx.Done 分支随机竞速，Cancelled 的非阻塞发送（default 丢弃）
+// 又依赖 heartbeat 之后留下的槽位——中间事件的个数与顺序是调度产物，
+// 不是契约。契约只有一条：取消后消费者**能**观察到 Cancelled 终态。
+// CI 4 failure/7 success 的交替即 select 随机性；本地多核从未复现。
 func TestProcessDriverEmitsTerminalWhenParentContextCancelsWhileStreaming(t *testing.T) {
 	driver, request := processDriverFixture(t, "completion")
 	request.MaxEvents = 1
@@ -196,9 +203,22 @@ func TestProcessDriverEmitsTerminalWhenParentContextCancelsWhileStreaming(t *tes
 		t.Fatalf("Launch() error = %v", err)
 	}
 	cancel()
-	received := collectEvents(t, events, 2)
-	if received[len(received)-1].Type != LifecycleEventCancelled {
-		t.Fatalf("context cancellation terminal = %+v", received[len(received)-1])
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case event, ok := <-events:
+			if event.Type == LifecycleEventCancelled {
+				if event.Terminal == nil || event.Terminal.State != TerminalCancelled {
+					t.Fatalf("cancelled terminal = %+v, want TerminalCancelled", event)
+				}
+				return
+			}
+			if !ok {
+				t.Fatalf("channel closed without a Cancelled terminal")
+			}
+		case <-deadline:
+			t.Fatalf("no Cancelled terminal within 10s")
+		}
 	}
 }
 
