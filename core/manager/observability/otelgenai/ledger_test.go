@@ -198,7 +198,7 @@ func TestLedgerErrorRowIsWrittenAndClassified(t *testing.T) {
 		t.Fatalf("ledger rows = %d, want 1 on error too", len(spy.recs))
 	}
 	r := spy.recs[0]
-	if r.Status != "error" || r.ErrorClass != "rate_limit" {
+	if r.Status != "error" || r.ErrorClass != pigmodel.ErrorClassRateLimited {
 		t.Fatalf("status/error_class = %q/%q", r.Status, r.ErrorClass)
 	}
 	if r.InputTokens != 0 || r.CostReportedUSD != nil {
@@ -210,6 +210,107 @@ func TestLedgerErrorRowIsWrittenAndClassified(t *testing.T) {
 	if r.TotalMs == nil {
 		t.Fatal("error row should still measure total_ms")
 	}
+	// The open-webui incomplete rule: an error return produced nothing
+	// settled, so the row is incomplete.
+	if !r.Incomplete {
+		t.Fatal("error row must be incomplete=true")
+	}
+	if r.RetryAfterMs != nil {
+		t.Fatalf("no response was observed, retry_after_ms = %v, want nil", r.RetryAfterMs)
+	}
+}
+
+// TestLedgerIncompleteSemantics pins the settled-point rule: the error
+// return and the nil reply are incomplete, a normal reply is not. The
+// nil-reply-no-error shape is the documented-impossible one, but the row
+// must still not claim completeness if it ever happens.
+func TestLedgerIncompleteSemantics(t *testing.T) {
+	_ = withRecorder(t)
+	spy := &sinkSpy{}
+	client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "chat")
+	if _, err := client.Complete(context.Background(), pigmodel.Request{}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if spy.recs[0].Incomplete {
+		t.Fatal("a settled reply must not be incomplete")
+	}
+
+	spy = &sinkSpy{}
+	client = NewClientWithLedger(&usageClient{err: errors.New("boom")}, spy, "chat")
+	if _, err := client.Complete(context.Background(), pigmodel.Request{}); err == nil {
+		t.Fatal("want error")
+	}
+	if !spy.recs[0].Incomplete {
+		t.Fatal("error row must be incomplete")
+	}
+
+	spy = &sinkSpy{}
+	// nil reply, nil error — the impossible shape, guarded anyway.
+	client = NewClientWithLedger(&usageClient{}, spy, "chat")
+	if _, err := client.Complete(context.Background(), pigmodel.Request{}); err != nil {
+		t.Fatalf("nil/nil should not error: %v", err)
+	}
+	if !spy.recs[0].Incomplete {
+		t.Fatal("nil reply with nil error must still be incomplete")
+	}
+	if spy.recs[0].Status != "ok" {
+		t.Fatalf("nil/nil is not an error; status = %q", spy.recs[0].Status)
+	}
+}
+
+// TestRetryAfterFromHeaders pins the header parse: Retry-After-Ms wins
+// over Retry-After, seconds are scaled, junk and negatives are ignored.
+func TestRetryAfterFromHeaders(t *testing.T) {
+	p := retryAfterFromHeaders
+	if got := p(map[string]string{"Retry-After": "30"}); got == nil || *got != 30000 {
+		t.Fatalf("Retry-After: 30s = %v, want 30000ms", got)
+	}
+	if got := p(map[string]string{"retry-after-ms": "1500"}); got == nil || *got != 1500 {
+		t.Fatalf("retry-after-ms = %v, want 1500", got)
+	}
+	if got := p(map[string]string{"Retry-After": "30", "Retry-After-Ms": "2500"}); got == nil || *got != 2500 {
+		t.Fatalf("both present = %v, want ms 2500 to win", got)
+	}
+	if got := p(map[string]string{"Retry-After": "Sat, 07 Dec 2026 00:00:00 GMT"}); got != nil {
+		t.Fatalf("date-form Retry-After = %v, want nil (only delta-seconds parsed in phase 1)", got)
+	}
+	if got := p(map[string]string{"Retry-After": "-5"}); got != nil {
+		t.Fatalf("negative = %v, want nil", got)
+	}
+	if got := p(nil); got != nil {
+		t.Fatalf("no headers = %v, want nil", got)
+	}
+}
+
+// TestObserveRetryAfterWiredThroughTune: when the ledger is on, the
+// request carries an OnResponse hook that captures the hint off a
+// non-2xx ProviderResponse; a 2xx response does not.
+func TestObserveRetryAfterWiredThroughTune(t *testing.T) {
+	_ = withRecorder(t)
+	var hint *int64
+	req := pigmodel.Request{}
+	observeRetryAfter(&req, &hint)
+	if req.Tune == nil {
+		t.Fatal("Tune not wrapped")
+	}
+	opts := pigai.StreamOptions{}
+	req.Tune(&opts)
+	if opts.OnResponse == nil {
+		t.Fatal("OnResponse not attached")
+	}
+	if err := opts.OnResponse(context.Background(), pigai.ProviderResponse{Status: 429, Headers: map[string]string{"retry-after": "12"}}, nil); err != nil {
+		t.Fatalf("OnResponse: %v", err)
+	}
+	if hint == nil || *hint != 12000 {
+		t.Fatalf("hint = %v, want 12000", hint)
+	}
+	hint = nil
+	if err := opts.OnResponse(context.Background(), pigai.ProviderResponse{Status: 200, Headers: map[string]string{"retry-after": "12"}}, nil); err != nil {
+		t.Fatalf("OnResponse: %v", err)
+	}
+	if hint != nil {
+		t.Fatalf("2xx must not be read as a hint, got %v", *hint)
+	}
 }
 
 func TestClassifyError(t *testing.T) {
@@ -218,19 +319,20 @@ func TestClassifyError(t *testing.T) {
 		want string
 	}{
 		"nil":            {nil, ""},
-		"deadline":       {context.DeadlineExceeded, "timeout"},
-		"wrapped cancel": {errors.Join(context.Canceled), "canceled"},
-		"401":            {errors.New("pigmodel: resolve model: anthropic (401): invalid x-api-key"), "auth"},
-		"403":            {errors.New("openai (403): forbidden"), "auth"},
-		"429":            {errors.New("openai (429): slow down"), "rate_limit"},
-		"500":            {errors.New("openai (500): boom"), "server_error"},
-		"503":            {errors.New("openai (503): overloaded"), "server_error"},
-		"400":            {errors.New("openai (400): bad request"), "client_error"},
-		"404 model":      {errors.New("pigmodel: resolve model: unknown provider"), "error"},
-		"no status":      {errors.New("dial tcp: connection refused"), "error"},
-		"http iface":     {&httpErr{code: 502}, "server_error"},
-		"not a status":   {errors.New("foo (abc): bar"), "error"},
-		"out of range":   {errors.New("foo (99): bar"), "error"},
+		"deadline":       {context.DeadlineExceeded, pigmodel.ErrorClassUpstreamError},
+		"wrapped cancel": {errors.Join(context.Canceled), pigmodel.ErrorClassUpstreamError},
+		"401":            {errors.New("pigmodel: resolve model: anthropic (401): invalid x-api-key"), pigmodel.ErrorClassAuthenticationFailed},
+		"403":            {errors.New("openai (403): forbidden"), pigmodel.ErrorClassAuthenticationFailed},
+		"429":            {errors.New("openai (429): slow down"), pigmodel.ErrorClassRateLimited},
+		"500":            {errors.New("openai (500): boom"), pigmodel.ErrorClassServerFailed},
+		"503":            {errors.New("openai (503): overloaded"), pigmodel.ErrorClassServerFailed},
+		"400":            {errors.New("openai (400): bad request"), pigmodel.ErrorClassUpstreamError},
+		"404 model":      {errors.New("pigmodel: resolve model: openai (404): model_not_found"), pigmodel.ErrorClassModelNotFound},
+		"404 bare":       {errors.New("openai (404): resource not found"), pigmodel.ErrorClassUpstreamError},
+		"no status":      {errors.New("dial tcp: connection refused"), pigmodel.ErrorClassUpstreamError},
+		"http iface":     {&httpErr{code: 502}, pigmodel.ErrorClassServerFailed},
+		"not a status":   {errors.New("foo (abc): bar"), pigmodel.ErrorClassUpstreamError},
+		"out of range":   {errors.New("foo (99): bar"), pigmodel.ErrorClassUpstreamError},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -243,8 +345,8 @@ func TestClassifyError(t *testing.T) {
 
 type httpErr struct{ code int }
 
-func (e *httpErr) Error() string      { return "http error" }
-func (e *httpErr) StatusCode() int    { return e.code }
+func (e *httpErr) Error() string   { return "http error" }
+func (e *httpErr) StatusCode() int { return e.code }
 
 // The ledger-off path must be indistinguishable from before: no Capture,
 // and — crucially — Tune is NOT wrapped, so the inner sees the caller's

@@ -455,10 +455,17 @@ import (
 // usagerecon 三类自检纯函数（闸门测试自身即消费方，test-only +12 的
 // 大头）。全部按闸门第三条如实上调；ledger 消费端页（成本看板）与
 // investigator/loop 身份接线落地时回调。
+//
+// 951 → 954 / 630 → 631 / 321 → 323：ledger-update 工具（open-webui
+// 借鉴的第五项——台账 live 行重取自动化）。+3/+1/+2 的构成：ledgercheck
+// 的 update.go（重写器，tagged 故不进默认构建的可达集）、ledgerupdate_test.go
+// 与 managersize_shared.go（regex/progressHeading 共享给 tagged 与 plain
+// 两种构建）。test-only +2 是 tagged 测试文件本身（gated 故不可达，
+// ratchet 按"仅测试可达"归类）。
 const (
-	unreachableBudget    = 951
-	deadSymbolBudget     = 630
-	testOnlySymbolBudget = 321
+	unreachableBudget    = 954
+	deadSymbolBudget     = 631
+	testOnlySymbolBudget = 323
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

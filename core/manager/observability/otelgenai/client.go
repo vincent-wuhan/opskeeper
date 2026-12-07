@@ -142,13 +142,31 @@ func (c *Client) Complete(ctx context.Context, req pigmodel.Request) (*pigai.Ass
 	// untouched. The raw key is hashed inside observeResolvedKey's
 	// closure and never stored on the row.
 	var keyFP string
+	var retryAfterMs *int64
 	if c.ledger != nil {
 		observeResolvedKey(&req, &keyFP)
+		// retry_after_ms observation rides the same Tune seam the key
+		// fingerprint does: PiG surfaces the provider's response headers
+		// through StreamOptions.OnResponse (ai.ProviderResponse carries
+		// status + headers, invoked before the stream is consumed), and
+		// Tune is the documented place a decorator adds one. Only
+		// non-2xx responses are inspected — a Retry-After on a success
+		// is not a retry hint.
+		observeRetryAfter(&req, &retryAfterMs)
 	}
 
 	callStart := time.Now()
 
 	reply, err := c.inner.Complete(ctx, req)
+
+	// Incomplete is decided here, at the settled point, and nowhere
+	// later: an error return or a nil reply means the attempt produced
+	// no settled reply (stream broke, provider refused, or the
+	// documented-impossible nil/nil shape). A normal reply with an
+	// anomalous finish_reason is NOT incomplete in phase 1 — the stop
+	// reason is not observable from the settled reply this decorator
+	// reads, and guessing would corrupt the column (see ledger_capture).
+	incomplete := err != nil || reply == nil
 
 	// The attempt is settled here and nowhere earlier: success, provider
 	// error and the (documented-impossible) nil reply all land on this one
@@ -182,6 +200,8 @@ func (c *Client) Complete(ctx context.Context, req pigmodel.Request) (*pigai.Ass
 		usage:          usage,
 		err:            err,
 		keyFP:          keyFP,
+		retryAfterMs:   retryAfterMs,
+		incomplete:     incomplete,
 	})
 
 	if err != nil {

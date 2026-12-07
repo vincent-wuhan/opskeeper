@@ -254,6 +254,39 @@ func TestIsAttributed(t *testing.T) {
 	}
 }
 
+// TestBuildUsageReport_Incomplete pins the open-webui incomplete
+// semantics: incomplete rows are excluded by the filter but the coverage
+// count ALWAYS reports how many the window carried — filtered or not —
+// so "what did exclude_incomplete hide" is answerable.
+func TestBuildUsageReport_Incomplete(t *testing.T) {
+	rows := usageRows()
+	rows[0].Incomplete = true
+	rows[2].Incomplete = true // the error row
+
+	// Without the filter: everything folds, count = 2.
+	rep := BuildUsageReport(usageWindow(), rows)
+	if rep.Totals.Requests != 4 {
+		t.Fatalf("unfiltered requests = %d, want 4", rep.Totals.Requests)
+	}
+	if rep.Coverage.IncompleteCount != 2 {
+		t.Fatalf("unfiltered incomplete_count = %d, want 2", rep.Coverage.IncompleteCount)
+	}
+
+	// With the filter: two rows fold, the count still says 2.
+	q := usageWindow()
+	q.ExcludeIncomplete = true
+	rep = BuildUsageReport(q, rows)
+	if rep.Totals.Requests != 2 {
+		t.Fatalf("filtered requests = %d, want 2", rep.Totals.Requests)
+	}
+	if rep.Coverage.IncompleteCount != 2 {
+		t.Fatalf("filtered incomplete_count = %d, want 2 (the count must not shrink)", rep.Coverage.IncompleteCount)
+	}
+	if !rep.Filters.ExcludeIncomplete {
+		t.Fatal("filter echo must carry exclude_incomplete")
+	}
+}
+
 // TestServiceUsage_NilReader501: an unwired service answers
 // ErrNotWiredYet — the handler maps it to 501.
 func TestServiceUsage_NilReader501(t *testing.T) {

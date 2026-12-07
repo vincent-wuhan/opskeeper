@@ -129,10 +129,24 @@ type UsageRecord struct {
 	CostComputedUSD *float64 `gorm:"column:cost_computed_usd"`
 	Currency        string   `gorm:"size:8;not null;default:'USD';column:currency"`
 
-	// Status is the attempt outcome; ErrorClass is a coarse, non-content
-	// classification (timeout / rate_limit / auth / 5xx / ...), NULL on ok.
+	// Status is the attempt outcome; ErrorClass is the closed five-way
+	// classification from pigmodel.ClassifyUpstreamError
+	// (model_not_found / authentication_failed / rate_limited /
+	// server_failed / upstream_error), empty on ok.
 	Status     string `gorm:"size:16;not null;default:'ok';check:status IN ('ok','error');index;column:status"`
 	ErrorClass string `gorm:"size:64;not null;default:'';column:error_class"`
+
+	// RetryAfterMs is the retry delay the provider's own response header
+	// asked for (Retry-After scaled to ms, or Retry-After-Ms verbatim),
+	// observed on a non-2xx response. Nullable: NULL = the provider gave
+	// no hint, 0 = the provider gave an explicit zero.
+	RetryAfterMs *int64 `gorm:"column:retry_after_ms"`
+
+	// Incomplete marks an attempt that produced no settled reply (error
+	// return or nil reply — see the otelgenai decorator's settled-point
+	// comment). Default false; a coverage read uses it to say how much
+	// of the window is half-attempts.
+	Incomplete bool `gorm:"not null;default:false;column:incomplete"`
 
 	// SpanID is the otel span id of the gen_ai.chat span produced at the
 	// same ObserveUsage point, so the reconciliation job (tasks 1.6) can

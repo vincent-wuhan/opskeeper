@@ -23,9 +23,10 @@ if (typeof globalThis.localStorage?.getItem !== 'function') {
 }
 
 // 组件测试断言的文案按 tr() 的中文形态写死（"审计视图"/"会话聚合"…）。
-// tr() 在 localStorage 为空时走 autoDetectLocale()——按 runner 时区和
-// 浏览器语言猜 locale：CI 机器是 UTC、无 zh 语言 → en-US，页面渲染英文
-// 文案，中文断言必挂；开发者机器是 CN 时区 → zh-CN，本地永远绿。把测试
+// tr() 在 localStorage 为空时走 autoDetectLocale()——历史上按 runner 时区 +
+// 浏览器语言猜 locale，CI（UTC、无 zh）曾渲染 en-US 导致中文断言挂
+// （PR #162 第四轮事故）；时区信号已删除，现在浏览器语言无 zh 也默认
+// zh-CN。仍把测试环境钉在 zh-CN（与断言一致）消灭环境分叉；单个测试要测
 // 环境的 locale 钉在 zh-CN（与断言一致）消灭这层环境分叉；单个测试要测
 // en-US 文案时自行 setLocale('en-US')。afterEach 恢复是因为被测组件可能
 // 在交互中改写 locale（语言切换器路径）。

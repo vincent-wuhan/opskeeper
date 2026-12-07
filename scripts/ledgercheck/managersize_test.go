@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,12 +27,6 @@ import (
 // This gate runs the two commands the row itself names. It does not
 // reimplement them — a second way of counting the same tree is a second thing
 // that can disagree, which is the reason this gate exists.
-var managerSizeRE = regexp.MustCompile(`(\d[\d,]*) 个 Go 文件 / ([\d,]+) 行`)
-
-// managerContextRE is the window the number has to fall in for this gate to
-// claim it. The row is about the manager; a different directory's file and
-// line count is not this gate's business even though it is the same shape.
-var managerContextRE = regexp.MustCompile(`(?i)manager`)
 
 func TestTheManagerSizeInTheProgressSectionIsTheTreesOwn(t *testing.T) {
 	assertManagerSizesAreTreesOwn(t, quotedRE.ReplaceAllString(progressSection(t), ""))

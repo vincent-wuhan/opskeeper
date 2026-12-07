@@ -69,11 +69,26 @@ type LedgerRecord struct {
 	// the provider priced nothing. CostComputedUSD is the ledger's.
 	CostReportedUSD *float64
 
-	// Status is ok | error. ErrorClass is coarse and non-content:
-	// timeout / canceled / auth / rate_limit / server_error /
-	// client_error / error; "" on ok.
+	// Status is ok | error. ErrorClass is the closed five-way class from
+	// pigmodel.ClassifyUpstreamError (model_not_found |
+	// authentication_failed | rate_limited | server_failed |
+	// upstream_error); "" on ok.
 	Status     string
 	ErrorClass string
+
+	// RetryAfterMs is the retry delay the provider's own response header
+	// asked for (Retry-After in seconds or Retry-After-Ms, whichever the
+	// provider sent), nil when no header was observed. It is a hint the
+	// provider gave, stored verbatim — never derived from the error
+	// class.
+	RetryAfterMs *int64
+
+	// Incomplete marks an attempt that produced no settled reply: the
+	// stream errored out or the call returned with nil. A retry of an
+	// incomplete turn must not double-bill a "complete" row, and a
+	// coverage read must be able to say how much of the window is
+	// made of half-attempts. False on every settled reply.
+	Incomplete bool
 
 	// SpanID is the gen_ai.chat span emitted at the same ObserveUsage
 	// point, hex, so ledger rows and Tempo spans can be reconciled (1.6).
