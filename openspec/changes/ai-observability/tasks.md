@@ -4,12 +4,12 @@
 
 ## 1. 用量账本核心（内部流量先落账）
 
-- [ ] 1.1 新增 `ai_usage_records` 表迁移与 model（字段契约见 design D1），含 route_id/attempt/source/身份链/三级模型身份/token 细分/耗时分解/成本双值/span_id
-- [ ] 1.2 实现账本写入端口：内存缓冲 + 异步批量 flush + 失败降级写日志，配置开关默认关
-- [ ] 1.3 扩展 otelgenai 装饰器为 span + 账本双写，token/耗时读 PiG 真实 reply 口径，携带 span_id
-- [ ] 1.4 从调用 context 透传身份链（session_id/task_id/user_id/agent_role），缺失 session 归入 `unattributed`
-- [ ] 1.5 账本查询 API：按时间窗 + 身份链/供应商/模型/会话过滤与聚合
-- [ ] 1.6 账本对账任务：span 有账无 / 账有 span 无的差异检测
+- [x] 1.1 新增 `ai_usage_records` 表迁移与 model（字段契约见 design D1），含 route_id/attempt/source/身份链/三级模型身份/token 细分/耗时分解/成本双值/span_id
+- [x] 1.2 实现账本写入端口：内存缓冲 + 异步批量 flush + 失败降级写日志，配置开关默认关
+- [x] 1.3 扩展 otelgenai 装饰器为 span + 账本双写，token/耗时读 PiG 真实 reply 口径，携带 span_id
+- [x] 1.4 从调用 context 透传身份链（session_id/task_id/user_id/agent_role），缺失 session 归入 `unattributed`
+- [x] 1.5 账本查询 API：按时间窗 + 身份链/供应商/模型/会话过滤与聚合
+- [x] 1.6 账本对账任务：span 有账无 / 账有 span 无的差异检测
 
 ## 2. 会话运营视图
 

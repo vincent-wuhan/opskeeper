@@ -71,7 +71,6 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/qdrantx"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tracing"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/vecstore"
-	"github.com/vincent-wuhan/opskeeper/core/manager/observability/otelgenai"
 
 	pkglogquery "github.com/vincent-wuhan/opskeeper/core/base/pkg/logquery"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/notify"
@@ -1115,7 +1114,15 @@ func main() {
 	// Every downstream consumer takes a Completer, so a per-request
 	// provider/model pin in domain.ModelSelection is all any of them needs
 	// to know about model selection.
-	llmClient := otelgenai.NewClient(modelRegistry)
+	//
+	// ai-observability (tasks 1.2/1.3): when the usage-ledger flag is on,
+	// the Completer is built with the ledger sink attached — every provider
+	// round trip it serves lands one ai_usage_records row (D2 path A). The
+	// flag is read once at boot; flipping it requires a restart, the same
+	// asymmetry the dump hook chose (the default path must not grow a
+	// queue it never uses). The identity chain itself is stamped per turn
+	// by chatruntime (stampUsageIdentity) and read off ctx here.
+	llmClient := newLedgerCompleter(modelRegistry, db, settingSvc, rootCtx, log)
 
 	// manager/edge biz + service + server.
 	edgeRepo := manageredgedata.NewRepo(db)

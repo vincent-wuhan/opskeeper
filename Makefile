@@ -826,6 +826,13 @@ rpc-match-check: ## 闸门：manager 注册的每个隧道方法都有生产发�
 ledger-check: ## 闸门：台账里的数与树自己的数一致（决策 347）
 	go test ./scripts/ledgercheck/ -count=1
 
+# AI 用量账本对账（ai-observability 1.6）：一期为账本自检——route_id attempt 链连续、
+# token 五段与 reported_total 一致、unattributed 占比不漂移。断言不变量而非数字；
+# span 与账本的真对账等 Tempo 查询接入后二期再做（范围裁决见 usagerecon 包注释）。
+.PHONY: usage-ledger-check
+usage-ledger-check: ## 闸门：AI 用量账本自检（ai-observability 1.6）
+	go test ./scripts/usageledgercheck/ -count=1
+
 # opskeeper-migrate 的目标端点与字段映射必须真实存在。这道闸门做两件事：
 # 注册表里每一条 TargetRoute 都要在 manager 的路由表里注册过；每一条 FieldMap
 # 的目标字段都要是那个端点的 handler 真正解码的请求结构里的 json tag。
