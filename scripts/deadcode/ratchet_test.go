@@ -475,9 +475,13 @@ import (
 // 新增对外入口（test-only 大头是观测 API 的权限矩阵与聚合断言）；dead
 // -1 是 provider_query.go 收编了 usage.go 的一个此前仅测试可达的
 // handler helper。构成已登记，回调点同前（观测消费端页落地时）。
+//
+// 958 → 960 / 632 → 634 / 326 → 326：health transition 词表 re-export
+// 补齐（b2c2f294）的伴随增量——domains 词表的两个常量让 audit 相关的
+// 两个符号进入可达集。构成与上一条同源，一并回调。
 const (
-	unreachableBudget    = 958
-	deadSymbolBudget     = 632
+	unreachableBudget    = 960
+	deadSymbolBudget     = 634
 	testOnlySymbolBudget = 326
 )
 
