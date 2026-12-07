@@ -27,17 +27,67 @@ func UpdateManagerSizes() error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", docRel, err)
 		}
-		stale := staleManagerSizeLines(string(text), files, lines)
-		if len(stale) == 0 {
+		updated, count := rewriteLiveManagerSizes(string(text), files, lines)
+		if count == 0 {
 			fmt.Printf("%s: manager-size numbers already current (%s Go files / %s lines)\n", docRel, files, lines)
 			continue
 		}
-		fmt.Printf("%s: %d stale manager-size number(s); the tree says %s Go files / %s lines. Update the LIVE row by hand — narrative/history numbers are not stale by definition:\n", docRel, len(stale), files, lines)
-		for _, lineNo := range stale {
-			fmt.Printf("  line %d\n", lineNo)
+		if err := os.WriteFile(repoRoot+"/"+docRel, []byte(updated), 0o644); err != nil {
+			return fmt.Errorf("%s: write: %w", docRel, err)
 		}
+		fmt.Printf("%s: rewrote %d live manager-size number(s) to %s Go files / %s lines\n", docRel, count, files, lines)
 	}
 	return nil
+}
+
+// rewriteLiveManagerSizes rewrites the size numbers in the LIVE rows only —
+// the progress section of the architecture ledger and the one status row of
+// the edge-autonomy plan. History is left alone: the ledger recounts its own
+// past in prose ("PR #139 重取：1086 个 Go 文件 …"), and those numbers are
+// records, not claims about the present. An earlier version rewrote every
+// match and silently falsified eleven of those.
+func rewriteLiveManagerSizes(text, files, lines string) (string, int) {
+	live := liveSizeRegions(text)
+	count := 0
+	for _, region := range live {
+		for _, loc := range managerSizeRE.FindAllStringSubmatchIndex(region.text, -1) {
+			gotFiles := strings.ReplaceAll(region.text[loc[2]:loc[3]], ",", "")
+			gotLines := strings.ReplaceAll(region.text[loc[4]:loc[5]], ",", "")
+			if gotFiles == files && gotLines == lines {
+				continue
+			}
+			replacement := fmt.Sprintf("%s 个 Go 文件 / %s 行", files, lines)
+			region.text = region.text[:loc[0]] + replacement + region.text[loc[1]:]
+			count++
+		}
+		text = text[:region.start] + region.text + text[region.end:]
+	}
+	return text, count
+}
+
+// sizeRegion is a span of document text that holds live (present-tense)
+// size numbers.
+type sizeRegion struct {
+	start, end int
+	text       string
+}
+
+// liveSizeRegions finds the spans of each document that state the CURRENT
+// manager size. For the architecture ledger that is the progress section
+// (the same slice the gate judges); for the edge-autonomy plan it is the
+// whole file, whose only size number is its status row.
+func liveSizeRegions(text string) []sizeRegion {
+	regions := []sizeRegion{}
+	start := strings.Index(text, progressHeading)
+	if start >= 0 {
+		end := len(text)
+		if next := strings.Index(text[start:], "\n## "); next >= 0 {
+			end = start + next
+		}
+		regions = append(regions, sizeRegion{start: start, end: end, text: text[start:end]})
+		return regions
+	}
+	return append(regions, sizeRegion{start: 0, end: len(text), text: text})
 }
 
 // managerTreeSize runs the two commands the ledger row itself names

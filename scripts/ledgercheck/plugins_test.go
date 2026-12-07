@@ -30,7 +30,6 @@ const (
 	// planDRowPrefix is how the plugin row begins in the progress table.
 	planDRowPrefix = "| D 插件生态 |"
 	// progressHeading scopes the search; see progressRow for why.
-	progressHeading = "## 六、当前实现进度"
 )
 
 // manifestNameRE reads metadata.name out of a pig-ops.yaml. The file has a

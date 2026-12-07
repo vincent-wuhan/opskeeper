@@ -2,6 +2,11 @@ package ledgercheck
 
 import "regexp"
 
+// progressHeading is the ledger's progress section — the slice that states
+// the CURRENT manager size (the gate judges it, and the update rewrites it).
+// History elsewhere in the document is left alone.
+const progressHeading = "## 六、当前实现进度"
+
 // managerSizeRE matches the ledger's manager-size shape (files and lines,
 // comma-grouped). Shared by the gate's test (plain build) and the update
 // mode (ledgerupdate tag) so both judge and rewrite with the exact same

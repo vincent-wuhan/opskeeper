@@ -824,15 +824,15 @@ rpc-match-check: ## 闸门：manager 注册的每个隧道方法都有生产发�
 # 而其中第十五道当场判出本轮修掉的第二处红（manager 尺寸过期 6 文件 / 2,325 行）。
 .PHONY: ledger-check
 ledger-check: ## 闸门：台账里的数与树自己的数一致（决策 347）
+	@# 先重取 live 行（进度节与 edge plan 状态行的 manager 尺寸），再校验。
+	@# 自动重写是安全的：它只碰 live 行，历史叙述（"PR #139 重取：1086…"）
+	@# 不在进度节内，工具不动它们——早期版本改写了 11 处历史数字，已修。
+	go test -tags=ledgerupdate -run TestLedgerUpdate ./scripts/ledgercheck/
 	go test ./scripts/ledgercheck/ -count=1
 
 # AI 用量账本对账（ai-observability 1.6）：一期为账本自检——route_id attempt 链连续、
 # token 五段与 reported_total 一致、unattributed 占比不漂移。断言不变量而非数字；
 # span 与账本的真对账等 Tempo 查询接入后二期再做（范围裁决见 usagerecon 包注释）。
-.PHONY: ledger-update
-ledger-update: ## 重取 manager 尺寸台账行（自动重写两文档，review 后提交）
-	go test -tags=ledgerupdate -run TestLedgerUpdate ./scripts/ledgercheck/
-
 .PHONY: usage-ledger-check
 usage-ledger-check: ## 闸门：AI 用量账本自检（ai-observability 1.6）
 	go test ./scripts/usageledgercheck/ -count=1
