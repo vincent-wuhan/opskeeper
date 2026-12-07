@@ -462,10 +462,17 @@ import (
 // 与 managersize_shared.go（regex/progressHeading 共享给 tagged 与 plain
 // 两种构建）。test-only +2 是 tagged 测试文件本身（gated 故不可达，
 // ratchet 按"仅测试可达"归类）。
+//
+// 954 → 957 / 631 → 633 / 323 → 324：open-webui-adopt-governance 三项
+// （PR #165）。+3/+2/+1 的构成：RecoverGate（panic 兜底包装的导出面）、
+// PayloadFingerprint 纯函数与 OnPayloadChanged hook、resume_payload 的
+// BuildResumeSnapshot/ResumeContext 访问器与 WithSystemPrompt ctx 标记
+// （消费者是 ReviewGate 创建点与 executor 快照消费——在途）。全部按闸门
+// 第三条如实上调。
 const (
-	unreachableBudget    = 954
-	deadSymbolBudget     = 631
-	testOnlySymbolBudget = 323
+	unreachableBudget    = 957
+	deadSymbolBudget     = 633
+	testOnlySymbolBudget = 324
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
