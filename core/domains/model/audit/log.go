@@ -411,6 +411,13 @@ const (
 	ActionAICallDumpRead = auditport.ActionAICallDumpRead
 	ResourceAICallDump   = auditport.ResourceAICallDump
 
+	// ai-observability：供应商健康三态的状态转换留痕（观测切片 3.1）。
+	// provider 每次跨状态（healthy/degraded/unreachable）都记一行——
+	// 「这台供应商什么时候变得不可达」是运维最先问的问题之一，聚合
+	// 视图只给当前态，不给变化时刻。
+	ActionAIProviderHealthTransition = auditport.ActionAIProviderHealthTransition
+	ResourceAIProvider               = auditport.ResourceAIProvider
+
 	// open-webui-adopt-governance：批准后 payload 指纹漂移的自动作废。
 	// 与 approval_reject 并列而不折进去——「人驳回的」与「系统比对指纹
 	// 后撤销的」是两个被分开问的问题；这一行存在即说明该批准带着指纹
