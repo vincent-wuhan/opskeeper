@@ -23,6 +23,7 @@
 import { Suspense } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
+  Activity,
   Building2,
   Loader2,
   Package,
@@ -58,6 +59,9 @@ function railItems(): RailItem[] {
     // services, onto hosts. That is why it is in Admin next to the audit
     // log rather than in Settings next to the marketplace.
     { to: 'plugins', icon: Package, label: tr('插件发布', 'Plugin releases'), hint: tr('把插件包推到节点舰队：逐波推进 / 停止 / 回滚', 'Push plugin packages to the fleet: advance / halt / roll back') },
+    // AI 观测区（ai-observability）：会话用量 + 供应商健康。admin-only
+    // （账本含身份链/成本），不放给非 admin 的 audit/runtime 只读档。
+    { to: 'observability', icon: Activity, label: tr('AI 观测', 'AI observability'), hint: tr('会话用量 / 供应商健康 / 成本', 'Session usage / provider health / cost') },
   ];
 }
 

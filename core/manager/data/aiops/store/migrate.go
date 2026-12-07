@@ -56,5 +56,10 @@ func Migrate(db *gorm.DB) error {
 		&model.QueryTemplate{},
 		&model.CallDump{},
 		&model.UsageRecord{},
+		// ai_provider_health_states (ai-observability task 3.1 / D5) — the
+		// per-provider "last classified state" anchor the health query
+		// diffs against to detect transitions. See model.ProviderHealthState
+		// for why a table beats a settings key.
+		&model.ProviderHealthState{},
 	)
 }

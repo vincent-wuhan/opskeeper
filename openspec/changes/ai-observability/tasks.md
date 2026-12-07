@@ -13,15 +13,15 @@
 
 ## 2. 会话运营视图
 
-- [ ] 2.1 会话聚合投影 API（token 细分/成本/轮次/模型分布/时长，实时计算不落表）
-- [ ] 2.2 控制台 AI 观测区新增会话列表与详情页（含 `unattributed` 分组占比）
+- [x] 2.1 会话聚合投影 API（token 细分/成本/轮次/模型分布/时长，实时计算不落表）
+- [x] 2.2 控制台 AI 观测区新增会话列表与详情页（含 `unattributed` 分组占比）
 
 ## 3. 供应商与路由观测
 
-- [ ] 3.1 供应商健康聚合（滑动窗口错误率/P95 延迟/failover 率 → healthy/degraded/unreachable，状态转换留痕）
+- [x] 3.1 供应商健康聚合（滑动窗口错误率/P95 延迟/failover 率 → healthy/degraded/unreachable，状态转换留痕）
 - [ ] 3.2 route_id 生成与 failover 尝试链记录（attempt 序号 + 错误分类），failover 率可聚合
-- [ ] 3.3 供应商观测页：耗时分解（ttft/own/queued/retried）、健康、限额水位
-- [ ] 3.4 供应商注册表读 llmpig 目录；目录删除/重命名后历史账本归属保持可读
+- [x] 3.3 供应商观测页：耗时分解（ttft/own/queued/retried）、健康、限额水位
+- [x] 3.4 供应商注册表读 llmpig 目录；目录删除/重命名后历史账本归属保持可读
 
 ## 4. 成本治理
 

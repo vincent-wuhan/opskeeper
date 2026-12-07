@@ -2484,6 +2484,15 @@ func main() {
 	// the hook-side re-check on the capture path.
 	aiopsSvc.SetDumpReader(managersvcaiops.NewServiceDumpReader(manageraiopsdata.NewCallDumpRepo(db)))
 	aiopsSvc.SetDumpFlagProvider(settingSvc.AgentCallDumpEnabled)
+	// ai-observability observation surface (tasks 2.1/3.1/3.3/3.4): the
+	// session/provider query endpoints read the ledger through these two
+	// adapters and the live llmpig directory. Registry is the model picker's
+	// own view — the ledger's provider_id and the picker's id are the same
+	// vocabulary, so archived/renamed providers stay readable. All nil-safe:
+	// unwired, the routes answer 501.
+	aiopsSvc.SetSessionReader(usageObservationSessionReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
+	aiopsSvc.SetProviderHealthReader(usageObservationHealthReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
+	aiopsSvc.SetProviderRegistry(usageObservationRegistry{view: modelView})
 	// Mirror the same wiring on the new graph kernel runtime when it
 	// was successfully constructed. Same searcher, two adapter shapes
 	// — see the type definitions at the bottom of this file.
