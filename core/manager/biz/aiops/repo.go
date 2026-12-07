@@ -49,6 +49,15 @@ type SessionRepo interface {
 	// ListMessages returns up to limit recent messages for sessionID, ordered
 	// by created_at ascending. A non-positive limit returns all messages.
 	ListMessages(ctx context.Context, sessionID string, limit int) ([]*model.Message, error)
+	// SetContextSummary writes the compaction checkpoint onto an existing
+	// message row (context-compaction change). Append-only: the row itself
+	// is not rewritten beyond this one nullable column, and no row is ever
+	// deleted. Returns ErrNotFound when the row does not exist.
+	SetContextSummary(ctx context.Context, messageID string, summary string) error
+	// LatestContextSummary returns (messageID, summary) of the newest row
+	// in the session carrying a non-null context_summary, or ErrNotFound
+	// when the session has no checkpoint yet.
+	LatestContextSummary(ctx context.Context, sessionID string) (string, string, error)
 
 	// Tool calls ----------------------------------------------------------
 	CreateToolCall(ctx context.Context, tc *model.ToolCall) error

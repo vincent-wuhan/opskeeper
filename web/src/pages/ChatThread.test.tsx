@@ -91,3 +91,37 @@ describe('ChatThreadPage 审计视图入口（ai-session-audit 4.2）', () => {
     expect(link).toHaveAttribute('href', '/chat/s1/trace');
   });
 });
+
+describe('ChatThreadPage 压缩标签行（context-compaction）', () => {
+  afterEach(() => {
+    vi.mocked(getMessages).mockResolvedValue({ items: [], total: 0 });
+  });
+
+  it('消息流中出现带 context_summary 的 checkpoint 消息时渲染压缩标签，且不渲染该行的气泡', async () => {
+    vi.mocked(getMessages).mockResolvedValue({
+      items: [
+        { id: 'm1', role: 'user', content: '第一条' },
+        { id: 'm2', role: 'assistant', content: '', context_summary: '被压缩 20 条消息的拼接摘要' },
+        { id: 'm3', role: 'assistant', content: '正常回复' },
+      ],
+      total: 3,
+    });
+    renderAt('/chat/s1');
+    // 压缩标签出现，摘要默认收起
+    const label = await screen.findByTestId('compaction-label');
+    expect(label).toHaveTextContent('上下文已压缩');
+    expect(screen.queryByTestId('compaction-summary')).toBeNull();
+    // 该 checkpoint 行不再走 MessageBubble（stub 气泡：m1 与 m3 共 2 个）
+    expect(screen.getAllByTestId('bubble')).toHaveLength(2);
+  });
+
+  it('无 context_summary 的消息流不渲染压缩标签', async () => {
+    vi.mocked(getMessages).mockResolvedValue({
+      items: [{ id: 'm1', role: 'user', content: '普通消息' }],
+      total: 1,
+    });
+    renderAt('/chat/s1');
+    await screen.findByTestId('bubble');
+    expect(screen.queryByTestId('compaction-label')).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { CornerDownLeft, ScrollText, Sparkles } from 'lucide-react';
 import { ChatInput, type ModelSelection, type SubmitPayload } from '@/components/ChatInput';
 import { MessageBubble, type ConfigDraftResult } from '@/components/MessageBubble';
+import { CompactionLabel } from '@/components/chat/CompactionLabel';
 import { AgentBadge } from '@/components/AgentBadge';
 import { ContextPanel } from '@/components/ContextPanel';
 import { deriveSessionContext } from '@/lib/sessionContext';
@@ -576,12 +577,19 @@ export default function ChatThreadPage() {
               </div>
             ) : (
               messages.map((m) => (
-                <MessageBubble
-                  key={m.id}
-                  message={m}
-                  agentId={sessionAgentID}
-                  onConfirmConfigDraft={isViewer ? undefined : confirmConfigDraft}
-                />
+                // context-compaction：checkpoint 消息携带 context_summary
+                // 时，在该行位置渲染压缩标签行（summary 可展开）——原始
+                // 消息不删（软压缩），标签只标记组装起点。
+                m.context_summary != null ? (
+                  <CompactionLabel key={m.id} summary={m.context_summary} />
+                ) : (
+                  <MessageBubble
+                    key={m.id}
+                    message={m}
+                    agentId={sessionAgentID}
+                    onConfirmConfigDraft={isViewer ? undefined : confirmConfigDraft}
+                  />
+                )
               ))
             )}
             {submitting &&

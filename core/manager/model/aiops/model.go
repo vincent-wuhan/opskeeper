@@ -137,6 +137,14 @@ type Message struct {
 	RequestID           *string  `gorm:"size:128;column:request_id"`
 	CreatedAt           time.Time
 
+	// ContextSummary is the compaction checkpoint (context-compaction
+	// change): when set on a role=user row, history assembly starts from
+	// this row and injects the summary ahead of it — the rows before it
+	// stay in the table untouched (append-only "soft" compaction, the
+	// same semantics as open-webui's checkpoint message). NULL = no
+	// checkpoint; rows written before the column existed read as absent.
+	ContextSummary    *string `gorm:"type:text;column:context_summary"`
+
 	// ToolCalls is the set of chat_tool_calls rows attached to this
 	// message. Populated by SessionRepo.ListMessages so the agent's
 	// buildMessages can replay role=assistant turns with content=NULL

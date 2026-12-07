@@ -52,12 +52,12 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	biz "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/alertdraft"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
 	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 )
 
 // Mention mirrors the legacy agent.Mention shape so chatruntime can
@@ -244,6 +244,26 @@ type Config struct {
 	// (legacy default).
 	HistoryLimit int
 
+	// CompactionThreshold is the token budget that triggers history
+	// compaction (context-compaction change): when the estimated tokens of
+	// the replayed history cross it, the oldest turns are folded into a
+	// summary checkpoint. Order vs HistoryLimit: the count cut applies
+	// first (this HistoryLimit), token compaction narrows further — see
+	// compaction.go. 0 or negative = compaction disabled, pre-change
+	// behaviour. Unset at NewRuntime → DefaultCompactionThreshold only
+	// when the caller opts in via EnableCompaction; a default-on 80k
+	// would change behaviour for every existing deployment.
+	CompactionThreshold int
+
+	// EnableCompaction turns the compaction stage on. Together with
+	// CompactionThreshold (=0 → DefaultCompactionThreshold).
+	EnableCompaction bool
+
+	// Summarizer folds compacted history into the checkpoint summary.
+	// nil → ConcatSummarizer (deterministic concatenation; the phase-2
+	// LLM incremental summarizer plugs in here).
+	Summarizer Summarizer
+
 	// MaxIterations caps tool rounds per turn when neither the request nor
 	// the persona sets its own ceiling. 0 → DefaultMaxIterations.
 	MaxIterations int
@@ -328,6 +348,15 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	}
 	if cfg.HistoryLimit <= 0 {
 		cfg.HistoryLimit = 50
+	}
+	// Compaction is opt-in: a caller that enables it without naming a
+	// threshold gets the open-webui default (80k). Threshold <= 0 with the
+	// flag off keeps the exact pre-change behaviour.
+	if cfg.EnableCompaction && cfg.CompactionThreshold <= 0 {
+		cfg.CompactionThreshold = DefaultCompactionThreshold
+	}
+	if !cfg.EnableCompaction {
+		cfg.CompactionThreshold = 0
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -573,6 +602,18 @@ func (rt *Runtime) Handle(ctx context.Context, req *Request) (*Reply, error) {
 	if reply, handled := rt.tryApplyConfirmedConfigDraft(ctx, req, sess, history, emit); handled {
 		return reply, nil
 	}
+	// 4b. Compaction stage (context-compaction change): with the stage
+	// enabled, a token estimate over the surviving rows may fold the
+	// oldest turns into a persisted checkpoint summary, and an existing
+	// checkpoint narrows the replayed window. Disabled (default) = zero
+	// behaviour change. Applied to `history` itself so every downstream
+	// consumer (dynamic hints, confirmed-config draft replays, the kernel
+	// turn) sees the same narrowed transcript — a second, divergent view
+	// of history is exactly what the kernel-seam comments forbid. The
+	// summary rides kernelTurn.CompactionSummary (kernelpath injects it
+	// ahead of the replayed plan).
+	var compactionSummary string
+	history, compactionSummary = rt.runCompactionStage(ctx, sess, history)
 
 	// 5. Resolve active skills + compose the system prompt.
 	policy := Policy{AllowedClasses: []string{"*"}}
@@ -751,15 +792,16 @@ func (rt *Runtime) Handle(ctx context.Context, req *Request) (*Reply, error) {
 	// point holding the prompt. Truncation happens at persist time.
 	ctx = basetool.WithSystemPrompt(ctx, systemPrompt)
 	return rt.runKernelTurn(ctx, req, kernelTurn{
-		Sess:            sess,
-		History:         history,
-		Tools:           sessionToolBag,
-		SystemPrompt:    systemPrompt,
-		UserText:        userContent,
-		DynamicHints:    dynamicHints,
-		AgentReminder:   agentReminder,
-		PersonaMaxTurns: personaMaxTurns(rt.cfg.AgentRegistry, personaName),
-		DefaultMaxTurns: rt.cfg.MaxIterations,
+		Sess:              sess,
+		History:           history,
+		CompactionSummary: compactionSummary,
+		Tools:             sessionToolBag,
+		SystemPrompt:      systemPrompt,
+		UserText:          userContent,
+		DynamicHints:      dynamicHints,
+		AgentReminder:     agentReminder,
+		PersonaMaxTurns:   personaMaxTurns(rt.cfg.AgentRegistry, personaName),
+		DefaultMaxTurns:   rt.cfg.MaxIterations,
 	}, emit)
 }
 

@@ -56,6 +56,11 @@ export type TraceTurn = {
   // 前端的失败标记。缺省时前端不标记（不猜测）。
   status?: string | null;
   error?: string | null;
+  // 上下文压缩摘要（context-compaction）：落在 checkpoint 消息上的
+  // context_summary 列。仅被压缩轮的起点行有值；旧行 / 未压缩会话缺省
+  // （NULL / 字段不出现），前端据此渲染压缩标签行——无值时不渲染、
+  // 不补空摘要（"不造假"口径与 token 列一致）。
+  context_summary?: string | null;
 };
 
 // 聚合在查询时计算（不持久化投影表）。cache_hit_ratio 在无缓存数据时

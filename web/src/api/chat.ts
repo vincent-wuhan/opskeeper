@@ -37,6 +37,10 @@ export type ChatMessage = {
   // to an assistant bubble. Persisted history rows never set `kind`.
   kind?: 'tool_card';
   tool_call?: ToolCallSummary;
+  // 上下文压缩摘要（context-compaction proposal 第 4 项）：后端把摘要
+  // 写回 checkpoint 消息的 context_summary 列，历史轮询 / SSE 补齐后
+  // 该行携带此字段。缺省（未压缩会话）不出现，前端不渲染压缩标签。
+  context_summary?: string | null;
 };
 
 export type ChatSession = {

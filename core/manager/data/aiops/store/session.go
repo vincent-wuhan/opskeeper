@@ -195,6 +195,47 @@ func (r *SessionRepo) ListMessages(ctx context.Context, sessionID string, limit 
 	return out, nil
 }
 
+// SetContextSummary writes the compaction checkpoint onto an existing
+// message row (context-compaction change). Only the nullable
+// context_summary column is touched — append-only: no row is rewritten
+// beyond this column and none is deleted, so a reload renders the full
+// transcript with the checkpoint overlaid.
+func (r *SessionRepo) SetContextSummary(ctx context.Context, messageID string, summary string) error {
+	res := r.db.WithContext(ctx).Model(&model.Message{}).
+		Where("id = ?", messageID).
+		Update("context_summary", summary)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errs.ErrNotFound
+	}
+	return nil
+}
+
+// LatestContextSummary returns the newest message in the session that
+// carries a non-null context_summary, with its id and summary text.
+// ErrNotFound when the session has no checkpoint yet (the common case —
+// history assembly then behaves exactly as before this change).
+func (r *SessionRepo) LatestContextSummary(ctx context.Context, sessionID string) (string, string, error) {
+	var row model.Message
+	err := r.db.WithContext(ctx).Model(&model.Message{}).
+		Where("session_id = ? AND context_summary IS NOT NULL", sessionID).
+		Order("created_at DESC, id DESC").
+		First(&row).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", "", errs.ErrNotFound
+		}
+		return "", "", err
+	}
+	summary := ""
+	if row.ContextSummary != nil {
+		summary = *row.ContextSummary
+	}
+	return row.ID, summary, nil
+}
+
 // hydrateToolCalls batches one SELECT against chat_tool_calls keyed on
 // the assistant message ids in msgs, and attaches the rows to each
 // message in-place. Order within a single assistant turn is preserved
