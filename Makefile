@@ -829,6 +829,10 @@ ledger-check: ## 闸门：台账里的数与树自己的数一致（决策 347�
 # AI 用量账本对账（ai-observability 1.6）：一期为账本自检——route_id attempt 链连续、
 # token 五段与 reported_total 一致、unattributed 占比不漂移。断言不变量而非数字；
 # span 与账本的真对账等 Tempo 查询接入后二期再做（范围裁决见 usagerecon 包注释）。
+.PHONY: ledger-update
+ledger-update: ## 重取 manager 尺寸台账行（自动重写两文档，review 后提交）
+	go test -tags=ledgerupdate -run TestLedgerUpdate ./scripts/ledgercheck/
+
 .PHONY: usage-ledger-check
 usage-ledger-check: ## 闸门：AI 用量账本自检（ai-observability 1.6）
 	go test ./scripts/usageledgercheck/ -count=1
