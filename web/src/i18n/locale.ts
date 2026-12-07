@@ -19,38 +19,22 @@ export type Locale = 'zh-CN' | 'en-US';
 export const LOCALE_STORAGE_KEY = 'opskeeper-locale';
 export const LOCALE_CHANGE_EVENT = 'opskeeper-locale-change';
 
-// Mainland-CN + HK/Macau timezones. The user's effective time zone is the
-// primary auto-detect signal because foreign visitors with zh-* set in
-// their browser (e.g. heritage speakers, students) still want the English
-// UI; conversely, an in-CN user whose browser is en-US (corp default)
-// still wants the Chinese UI.
-const CN_TIMEZONES = new Set<string>([
-  'Asia/Shanghai',
-  'Asia/Chongqing',
-  'Asia/Urumqi',
-  'Asia/Harbin',
-  'Asia/Hong_Kong',
-  'Asia/Macau',
-]);
-
+// Detection order (mirrors open-webui): explicit choice (localStorage,
+// see getLocale) → built-in default zh-CN, with navigator.language as the
+// only auto signal. Timezone is deliberately NOT a signal: timezone is not
+// language (heritage speakers / corp-default browser locales routinely
+// mismatch the clock), and trusting it caused a real CI incident — PR #162
+// round 4 rendered en-US on a UTC runner and Chinese assertions failed.
 function autoDetectLocale(): Locale {
   // Run only in the browser; SSR / unit-test envs fall back to zh-CN
-  // (preserves the old "Chinese-default" behaviour for non-browser paths).
-  if (typeof navigator === 'undefined' || typeof Intl === 'undefined') {
+  // (preserves the "Chinese-default" behaviour for non-browser paths).
+  if (typeof navigator === 'undefined') {
     return 'zh-CN';
   }
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-    if (CN_TIMEZONES.has(tz)) return 'zh-CN';
-    // Secondary signal: browser language. Treat as a tie-breaker for
-    // timezones we don't recognise but where the user clearly speaks
-    // Chinese (e.g. tz=UTC because of a misconfigured docker host).
-    const lang = (navigator.language || '').toLowerCase();
-    if (lang.startsWith('zh')) return 'zh-CN';
-  } catch {
-    /* Intl unavailable in this runtime — fall through */
-  }
-  return 'en-US';
+  // navigator.language zh* → zh-CN; anything else (incl. empty/undefined)
+  // still defaults to zh-CN — the product default language is Chinese.
+  const lang = (navigator.language || '').toLowerCase();
+  return lang.startsWith('zh') ? 'zh-CN' : 'zh-CN';
 }
 
 export const getLocale = (): Locale => {
@@ -58,8 +42,8 @@ export const getLocale = (): Locale => {
   const v = localStorage.getItem(LOCALE_STORAGE_KEY);
   // User-explicit choice (set via the language switcher) ALWAYS wins.
   if (v === 'en-US' || v === 'zh-CN') return v;
-  // First visit (or storage cleared): auto-detect from timezone +
-  // browser language. Applies on the login page too because the React
+  // First visit (or storage cleared): auto-detect from browser language
+  // (zh* only — no timezone signal). Applies on the login page too because the React
   // SPA boots through this same hook before the route resolves.
   return autoDetectLocale();
 };

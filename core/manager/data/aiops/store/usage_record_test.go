@@ -121,6 +121,51 @@ func TestUsageBatchInsertRoundTrip(t *testing.T) {
 	}
 }
 
+// TestUsageRetryAfterAndIncompleteRoundTrip: the two open-webui-adopt
+// columns survive the gorm round trip — NULL retry_after_ms and false
+// incomplete stay distinct from an observed hint / a marked attempt, and
+// a second Migrate (the boot replay) does not disturb them.
+func TestUsageRetryAfterAndIncompleteRoundTrip(t *testing.T) {
+	db, repo := newUsageDB(t)
+	ctx := context.Background()
+
+	retry := int64(30000)
+	marked := usageRow("s-inc", 1)
+	marked.RetryAfterMs = &retry
+	marked.Incomplete = true
+	marked.Status = model.UsageStatusError
+	marked.ErrorClass = "rate_limited"
+	plain := usageRow("s-inc", 2)
+	if err := repo.BatchInsert(ctx, []*model.UsageRecord{marked, plain}, 10); err != nil {
+		t.Fatalf("BatchInsert: %v", err)
+	}
+	// Migration idempotency with data on the table: the boot replay path.
+	if err := Migrate(db); err != nil {
+		t.Fatalf("re-Migrate: %v", err)
+	}
+
+	var got []model.UsageRecord
+	if err := db.Where("session_id = ?", "s-inc").Order("input_tokens").Find(&got).Error; err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("rows = %d, want 2", len(got))
+	}
+	m, p := got[0], got[1]
+	if m.RetryAfterMs == nil || *m.RetryAfterMs != 30000 {
+		t.Fatalf("retry_after_ms = %v, want 30000", m.RetryAfterMs)
+	}
+	if !m.Incomplete {
+		t.Fatal("incomplete = false, want true on the marked row")
+	}
+	if p.RetryAfterMs != nil {
+		t.Fatalf("unobserved retry_after_ms = %v, want NULL", *p.RetryAfterMs)
+	}
+	if p.Incomplete {
+		t.Fatal("incomplete = true on a settled row, want default false")
+	}
+}
+
 // TestUsageBatchInsertChunksHonoured: batchSize smaller than the slice
 // still lands every row; empty input is a no-op.
 func TestUsageBatchInsertChunksHonoured(t *testing.T) {

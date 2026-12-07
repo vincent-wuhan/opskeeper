@@ -20,6 +20,8 @@
 //	from, to            RFC3339 time window (required pair; default last 24h)
 //	session_id, task_id, incident_id, user_id, agent_role, consumer_key
 //	provider, model, route_id, source, status
+//	exclude_incomplete  boolean; drops attempts that produced no settled reply
+//	                    (coverage.incomplete_count still reports how many were hidden)
 //	limit               row cap (default 10000, max 100000)
 //
 // The aggregates are computed at query time in the service (design D3:
@@ -64,7 +66,7 @@ func usageQuery(r *http.Request, now time.Time) (svc.UsageQuery, error) {
 		"from": true, "to": true, "limit": true,
 		"session_id": true, "task_id": true, "incident_id": true, "user_id": true,
 		"agent_role": true, "consumer_key": true, "provider": true, "model": true,
-		"route_id": true, "source": true, "status": true,
+		"route_id": true, "source": true, "status": true, "exclude_incomplete": true,
 	}
 	for k := range vals {
 		if !known[k] {
@@ -115,6 +117,17 @@ func usageQuery(r *http.Request, now time.Time) (svc.UsageQuery, error) {
 	q.RouteID = vals.Get("route_id")
 	q.Source = vals.Get("source")
 	q.Status = vals.Get("status")
+	// exclude_incomplete is a boolean flag: "1"/"true" (case-insensitive)
+	// turns it on, anything else (including absence) leaves it off.
+	switch raw := vals.Get("exclude_incomplete"); raw {
+	case "", "0", "false", "FALSE", "False":
+	default:
+		if b, err := strconv.ParseBool(raw); err == nil && b {
+			q.ExcludeIncomplete = true
+		} else {
+			return svc.UsageQuery{}, errors.Join(errs.ErrInvalid, errors.New("exclude_incomplete must be a boolean"))
+		}
+	}
 	return q, nil
 }
 

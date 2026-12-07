@@ -169,6 +169,40 @@ func TestUsageRoute_FiltersParsed(t *testing.T) {
 
 // TestUsageRoute_WindowDefaultsAndValidation covers the default window
 // and the 400 matrix (the service must not be reached on a bad query).
+func TestUsageRoute_ExcludeIncompleteFilter(t *testing.T) {
+	f := &fakeUsage{report: sampleUsageReport()}
+	h := NewHandler(&fakeService{})
+	h.SetUsageService(f)
+	r := usageRouter(h, &tenantctx.Tenant{UserID: 1, Role: tenantctx.RoleAdmin})
+	from := "2026-12-01T00:00:00Z"
+	to := "2026-12-02T00:00:00Z"
+
+	get := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := get("/v1/aiops/usage?from=" + from + "&to=" + to + "&exclude_incomplete=true")
+	if w.Code != http.StatusOK {
+		t.Fatalf("exclude_incomplete=true: code %d, body %s", w.Code, w.Body.String())
+	}
+	if !f.lastQuery.ExcludeIncomplete {
+		t.Error("exclude_incomplete=true did not reach the query")
+	}
+
+	f.lastQuery = svc.UsageQuery{}
+	get("/v1/aiops/usage?from=" + from + "&to=" + to)
+	if f.lastQuery.ExcludeIncomplete {
+		t.Error("absent exclude_incomplete must stay false")
+	}
+
+	if got := get("/v1/aiops/usage?from=" + from + "&to=" + to + "&exclude_incomplete=banana"); got.Code != http.StatusBadRequest {
+		t.Errorf("junk exclude_incomplete: code %d, want 400", got.Code)
+	}
+}
+
 func TestUsageRoute_WindowDefaultsAndValidation(t *testing.T) {
 	before := time.Now()
 	f := &fakeUsage{report: sampleUsageReport()}

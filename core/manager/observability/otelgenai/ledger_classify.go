@@ -5,14 +5,14 @@
 package otelgenai
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 )
 
 // Ledger status values. They mirror the ledger row's CHECK constraint;
@@ -44,40 +44,27 @@ func keyFingerprint(rawKey string) string {
 	return hex.EncodeToString(sum[:])[:ledgerKeyFingerprintLen]
 }
 
-// classifyError maps a provider failure to a coarse, non-content class.
+// classifyError maps a provider failure to one of the five closed
+// error classes (pigmodel.ErrorClass*: model_not_found |
+// authentication_failed | rate_limited | server_failed | upstream_error).
 //
-// The classes are the ones an operator buckets a provider by: did the
-// credential fail (auth), did we hit a limit (rate_limit), did the
-// provider fall over (server_error), did we send something it refused
-// (client_error), did we give up first (timeout / canceled). The
-// function is deliberately string-shaped rather than typed: it reads the
-// wrapped PiG error text, which is already normalised upstream into
-// "<prefix> (<status>): <body>", and it must not import the PiG error
-// types to do so — core/pig is the only module permitted to. Nothing
-// here inspects the body; only the status code and the sentinel errors.
+// The class set is the open-webui-adopted closed five (see
+// pigmodel.ClassifyUpstreamError); the local heuristics that remain are
+// the sentinel errors and the StatusCode extraction, which feed the
+// pure classifier rather than picking a class themselves. A deadline or
+// cancellation is our own giving-up, not an upstream verdict, so it
+// lands on the closed set's floor (upstream_error) — the previous
+// timeout/canceled labels were an open set, and the ledger's CHECK-free
+// error_class column now only ever carries the five.
 func classifyError(err error) string {
 	if err == nil {
 		return ""
 	}
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	case errors.Is(err, context.Canceled):
-		return "canceled"
+	status := 0
+	if n, ok := providerStatus(err); ok {
+		status = n
 	}
-	if status, ok := providerStatus(err); ok {
-		switch {
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
-			return "auth"
-		case status == http.StatusTooManyRequests:
-			return "rate_limit"
-		case status >= 500:
-			return "server_error"
-		case status >= 400:
-			return "client_error"
-		}
-	}
-	return "error"
+	return pigmodel.ClassifyUpstreamError(status, err.Error())
 }
 
 // providerStatus pulls the HTTP status out of an error chain. It tries

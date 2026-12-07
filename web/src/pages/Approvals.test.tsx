@@ -81,8 +81,8 @@ function pillFor(title: string, label: string): HTMLElement {
 
 describe('Approvals 状态标签 pill（console-reskin 规格）', () => {
   beforeEach(() => {
-    // getLocale() 先读存储值再走 autoDetectLocale()；钉死后不再进时区分支，
-    // 中文文案断言才稳定。
+    // getLocale() 先读存储值再走 autoDetectLocale()（仅浏览器语言信号）；
+    // 钉死后中文文案断言才稳定。
     localStorage.setItem('opskeeper-locale', 'zh-CN');
 
     server.use(

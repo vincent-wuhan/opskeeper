@@ -104,6 +104,12 @@ type (
 	// these through from the agent's request to the provider unchanged, so a
 	// parameter the agent declared is a parameter the model was shown.
 	ToolSchema = ai.ToolSchema
+	// ProviderResponse is the status and headers observed on the wire
+	// before a provider response is consumed. It is aliased because the
+	// usage-ledger decorator reads the Retry-After hint off its headers
+	// through StreamOptions.OnResponse — a host that observes a response
+	// has to be able to spell the value it observes.
+	ProviderResponse = ai.ProviderResponse
 )
 
 // Usage is the provider's own accounting. It is not the stored ledger row:

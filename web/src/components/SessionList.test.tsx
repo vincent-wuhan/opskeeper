@@ -5,10 +5,10 @@ import { SessionList } from './SessionList';
 import { useAgents } from '@/store/agents';
 import type { ChatSession } from '@/api/chat';
 
-// getLocale() falls back to autoDetectLocale() when localStorage is empty,
-// which in jsdom resolves to en-US (node ICU reports a non-CN timezone).
-// The persona assertions below are on the Chinese labels, so pin the locale
-// explicitly instead of relying on detection — same precedent as
+// getLocale() falls back to autoDetectLocale() when localStorage is empty
+// (browser-language detection; timezone signal removed after PR #162 CI
+// incident). The persona assertions below are on the Chinese labels, so pin
+// the locale explicitly instead of relying on detection — same precedent as
 // MessageBubble.test.tsx / Agents.test.tsx.
 localStorage.setItem('opskeeper-locale', 'zh-CN');
 

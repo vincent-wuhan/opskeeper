@@ -31,13 +31,13 @@ describe('setLocale / getLocale', () => {
     expect(localStorage.getItem('opskeeper-locale')).toBe('en-US');
   });
 
-  it('falls back to zh-CN when storage empty + no TZ match', () => {
+  it('falls back to zh-CN (not en-US) when storage empty + no zh language', () => {
     localStorage.clear();
-    // jsdom default timezone is UTC; not in CN_TIMEZONES, language undefined → en-US fallback
+    // 时区已不再是信号：非 zh 浏览器语言（含 UTC CI runner）也默认中文。
     Object.defineProperty(navigator, 'language', { value: '', configurable: true });
-    // autoDetect will likely return en-US in jsdom; just check it's a valid Locale
-    const got = getLocale();
-    expect(['zh-CN', 'en-US']).toContain(got);
+    expect(getLocale()).toBe('zh-CN');
+    Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true });
+    expect(getLocale()).toBe('zh-CN');
   });
 
   it('dispatches change event on switch', () => {
@@ -82,29 +82,29 @@ describe('useI18n', () => {
   });
 });
 
-describe('autoDetect (timezone + browser language)', () => {
-  const originalTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+describe('autoDetect (browser language only — no timezone signal)', () => {
   const originalLang = navigator.language;
 
   afterEach(() => {
     Object.defineProperty(navigator, 'language', { value: originalLang, configurable: true });
   });
 
-  it('returns zh-CN for CN timezones (Asia/Shanghai)', () => {
-    localStorage.clear();
-    // We can't easily mock resolvedOptions().timeZone; this test ensures that
-    // when the runtime is in CN TZ, auto-detect picks zh-CN.
-    if (originalTZ === 'Asia/Shanghai') {
-      expect(getLocale()).toBe('zh-CN');
-    } else {
-      // In jsdom/CI this is likely UTC; skip strict assertion
-      expect(true).toBe(true)
-    }
-  });
-
-  it('returns zh-CN when browser language starts with zh (tie-breaker)', () => {
+  it('returns zh-CN when browser language starts with zh', () => {
     localStorage.clear();
     Object.defineProperty(navigator, 'language', { value: 'zh-TW', configurable: true });
+    expect(getLocale()).toBe('zh-CN');
+  });
+
+  it('returns zh-CN (not en-US) when browser language has no zh prefix', () => {
+    localStorage.clear();
+    // PR #162 CI 事故的钉子：UTC runner / en-US 浏览器也必须渲染中文默认。
+    Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true });
+    expect(getLocale()).toBe('zh-CN');
+  });
+
+  it('returns zh-CN when navigator.language is empty/undefined', () => {
+    localStorage.clear();
+    Object.defineProperty(navigator, 'language', { value: '', configurable: true });
     expect(getLocale()).toBe('zh-CN');
   });
 

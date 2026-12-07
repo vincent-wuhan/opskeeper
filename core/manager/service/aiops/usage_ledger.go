@@ -116,6 +116,12 @@ type UsageRecord struct {
 
 	Status     string
 	ErrorClass string
+
+	// Incomplete marks an attempt that produced no settled reply (the
+	// otelgenai decorator's settled-point rule: error return or nil
+	// reply). It mirrors the model's incomplete column by value like
+	// everything else on this shape.
+	Incomplete bool
 }
 
 // IsAttributed reports whether the caller passed an explicit identity
@@ -165,6 +171,12 @@ type UsageQuery struct {
 	RouteID    string
 	Source     string
 	Status     string
+	// ExcludeIncomplete drops rows that produced no settled reply when
+	// true (open-webui-adopt-quick): a spend window and a completion
+	// window are different questions, and this is the completion one.
+	// False keeps every row — the default, so the totals stay the honest
+	// all-attempts view.
+	ExcludeIncomplete bool
 	// Limit caps the number of rows read (the aggregate is exact over
 	// the rows read; Truncated in the response says whether the cap
 	// bound). Zero = the reader's default.
@@ -222,6 +234,12 @@ type UsageCoverage struct {
 	// 入账) — the share of the window that is reconcilable against
 	// Tempo once that query lands (task 1.6 scope note).
 	WithSpanID int64 `json:"with_span_id"`
+	// IncompleteCount is the rows that produced no settled reply. It is
+	// echoed even when the query filtered them out, because "how much
+	// did exclude_incomplete hide" is the number an operator needs next
+	// to a filtered total. It therefore always counts the UNfiltered
+	// window's incomplete rows.
+	IncompleteCount int64 `json:"incomplete_count"`
 }
 
 // UsageGroup is one bucket of the by-provider / by-model / by-source
@@ -251,17 +269,18 @@ type UsageReport struct {
 // UsageQueryDTO is the filter echo (the non-pointer, JSON-friendly view
 // of UsageQuery; the time window lives on From / To above).
 type UsageQueryDTO struct {
-	SessionID   string `json:"session_id,omitempty"`
-	TaskID      string `json:"task_id,omitempty"`
-	IncidentID  string `json:"incident_id,omitempty"`
-	UserID      string `json:"user_id,omitempty"`
-	AgentRole   string `json:"agent_role,omitempty"`
-	ConsumerKey string `json:"consumer_key,omitempty"`
-	ProviderID  string `json:"provider,omitempty"`
-	Model       string `json:"model,omitempty"`
-	RouteID     string `json:"route_id,omitempty"`
-	Source      string `json:"source,omitempty"`
-	Status      string `json:"status,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	TaskID            string `json:"task_id,omitempty"`
+	IncidentID        string `json:"incident_id,omitempty"`
+	UserID            string `json:"user_id,omitempty"`
+	AgentRole         string `json:"agent_role,omitempty"`
+	ConsumerKey       string `json:"consumer_key,omitempty"`
+	ProviderID        string `json:"provider,omitempty"`
+	Model             string `json:"model,omitempty"`
+	RouteID           string `json:"route_id,omitempty"`
+	Source            string `json:"source,omitempty"`
+	Status            string `json:"status,omitempty"`
+	ExcludeIncomplete bool   `json:"exclude_incomplete,omitempty"`
 }
 
 // ---------- service ----------
@@ -289,19 +308,28 @@ func (s *Service) SetUsageReader(r UsageReader) { s.usageReader = r }
 //
 // Rows outside [From, To) are dropped — the reader is expected to apply
 // the window, and the fold re-checks it so a reader that does not cannot
-// widen the answer silently.
+// widen the answer silently. Rows flagged incomplete are counted into
+// coverage.incomplete_count ALWAYS (the count must answer "what did the
+// filter hide") but only folded into the totals when the query did not
+// ask them out.
 func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 	byProvider := map[string]*usageAcc{}
 	byModel := map[string]*usageAcc{}
 	bySource := map[string]*usageAcc{}
 	all := &usageAcc{}
-	var kept int
+	var kept, incompleteCount int
 	for _, r := range rows {
 		// Half-open window [From, To): the reader applies it store-side;
 		// re-checking here keeps a reader that does not from widening the
 		// answer silently.
 		if r.Ts.Before(q.From) || !r.Ts.Before(q.To) {
 			continue
+		}
+		if r.Incomplete {
+			incompleteCount++
+			if q.ExcludeIncomplete {
+				continue
+			}
 		}
 		kept++
 		all.add(r)
@@ -319,6 +347,7 @@ func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 			UserID: q.UserID, AgentRole: q.AgentRole, ConsumerKey: q.ConsumerKey,
 			ProviderID: q.ProviderID, Model: q.Model, RouteID: q.RouteID,
 			Source: q.Source, Status: q.Status,
+			ExcludeIncomplete: q.ExcludeIncomplete,
 		},
 		Totals:     all.totals(),
 		Coverage:   all.coverage(),
@@ -329,6 +358,7 @@ func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 	if q.Limit > 0 && kept >= q.Limit {
 		rep.Truncated = true
 	}
+	rep.Coverage.IncompleteCount = int64(incompleteCount)
 	return rep
 }
 

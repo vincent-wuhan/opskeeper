@@ -69,6 +69,8 @@ func usageRecordOf(rec *otelgenai.LedgerRecord) *aiops.UsageRecord {
 		CostReportedUSD: rec.CostReportedUSD,
 		Status:          rec.Status,
 		ErrorClass:      rec.ErrorClass,
+		RetryAfterMs:    rec.RetryAfterMs,
+		Incomplete:      rec.Incomplete,
 		SpanID:          rec.SpanID,
 	}
 	// Identity is stamped by the caller-side ctx propagation (D3); when

@@ -40,3 +40,13 @@
 ## 排期
 
 **优先级 1（第一落地）**。规模：合计一天内。前置：PR #162 合并。
+
+## 实现记录（2026-12-07）
+
+三项全部落地，验证全绿：
+
+1. **i18n**：`autoDetectLocale` 删时区猜测（CN_TIMEZONES 与 Intl guard 移除），检测顺序 = 显式选择 → navigator 语言 zh 前缀 → 默认 zh-CN（非浏览器环境同样 zh-CN）。删掉一个 `expect(true).toBe(true)` 假测试，新增 en-US navigator → zh-CN 的回归钉（PR #162 事故用例）。测试 330/330、tsc ✓、TZ=UTC 模拟 ✓。
+2. **error_class 五枚举**：`pigmodel.ClassifyUpstreamError(status, codeOrMessage)` 纯函数（404 词表确认防网关误报；401/403→auth；429→rate_limited；≥500→server_failed；兜底 upstream_error；旧 timeout/canceled 开放标签取消）。ledger_classify 改调之；`retry_after_ms` 可空列 + Tune/OnResponse seam 观测（非 2xx，Ms 优先于秒×1000）。
+3. **incomplete 标记**：`ai_usage_records.incomplete` 布尔列（err/nil reply 置 true）；`retry_after_ms` 可空列；查询 API `exclude_incomplete=true` + coverage.incomplete_count（永含全窗）。
+
+验证：三模块 build ✓、manager 全相关包测试 -count=1 ✓、pigmodel 含 404 边界三例 ✓、modulecheck ✓、web 330 用例 ✓、tsc ✓、TZ=UTC 模拟 ✓。

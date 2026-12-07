@@ -48,9 +48,9 @@ function stub(init: {
 
 describe('IncidentGroupChat', () => {
   // Pin the locale so persona labels are deterministic: getLocale() would
-  // otherwise fall back to autoDetectLocale(), which keys off the host
-  // timezone (Asia/Shanghai → zh-CN) and then the browser language (jsdom
-  // default en-US). A non-CN TZ would render 'Incident investigator' and the
+  // otherwise fall back to autoDetectLocale(), which keys off the browser
+  // language (jsdom default en-US; timezone signal removed after PR #162 CI
+  // incident). Without the pin the UI renders 'Incident investigator' and the
   // zh assertion below would fail — same pin as MessageBubble.test.tsx.
   beforeEach(() => {
     localStorage.setItem('opskeeper-locale', 'zh-CN');
