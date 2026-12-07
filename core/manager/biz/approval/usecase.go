@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/domain"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 )
 
 // Repo is the persistence contract.
@@ -49,7 +49,30 @@ type Usecase struct {
 	// label. nil means this deployment has no labels, and the class the
 	// producer declared stands.
 	escalator Escalator
+	// onPayloadChanged fires when a drift check voids an approval. The
+	// composition root uses it to write the audit-chain row; nil means this
+	// deployment records the void only on the approvals row itself. Kept a
+	// port rather than a direct audit call for the same reason Gate and
+	// Escalator are: the chain lives in the audit domain and the row lives
+	// here, and wiring it is the composition root's decision, not this
+	// package's import.
+	onPayloadChanged func(ctx context.Context, a *model.Approval, currentFingerprint string)
 }
+
+// OnPayloadChanged wires the audit hook for fingerprint-drift voids. It is
+// a nil-safe setter because the composition root owns the wiring and
+// main.go is not this package's to edit.
+func (u *Usecase) OnPayloadChanged(fn func(ctx context.Context, a *model.Approval, currentFingerprint string)) *Usecase {
+	u.onPayloadChanged = fn
+	return u
+}
+
+// ReasonPayloadChanged is the reject reason recorded when the payload
+// drifted between approval and execution. It is a named constant because
+// the inbox UI and the audit chain both key on the exact string — a bare
+// literal here and a second one in the renderer would drift apart exactly
+// when an operator is reading one against the other.
+const ReasonPayloadChanged = "payload_changed"
 
 // NewUsecase wires the repo.
 func NewUsecase(repo Repo, log *slog.Logger) *Usecase {
@@ -294,9 +317,16 @@ func (u *Usecase) Sign(ctx context.Context, signer Signer, id string) (*model.Ap
 	}
 	now := time.Now().UTC()
 	last := signers[len(signers)-1]
+	// The approving decision is bound to the payload as it stands at decide
+	// time, not as it stood when the row was proposed. The fingerprint is
+	// what the executor later compares against, so it is stamped here — on
+	// the same read that decided the row — and never re-derived.
 	if err := u.repo.Decide(ctx, id, map[string]any{
-		"status": model.StatusApproved, "approved_by": last.UserID, "decided_at": now,
-		"signers_json": string(blob),
+		"status":                       model.StatusApproved,
+		"approved_by":                  last.UserID,
+		"decided_at":                   now,
+		"signers_json":                 string(blob),
+		"approved_payload_fingerprint": PayloadFingerprint(a.PayloadJSON),
 	}); err != nil {
 		return nil, false, err
 	}
@@ -306,7 +336,37 @@ func (u *Usecase) Sign(ctx context.Context, signer Signer, id string) (*model.Ap
 // runExecutor executes an approved row and records the outcome. Split out of
 // the decision so that "enough signatures" and "it ran" are two statements
 // rather than one.
+//
+// Before anything runs, the payload fingerprint is recomputed over the
+// stored PayloadJSON and compared with the one the approving signature was
+// bound to. A mismatch means the payload drifted after the human answered —
+// the approval is voided (rejected, reason=payload_changed) and the executor
+// never runs. An empty recorded fingerprint is the compatibility rule:
+// rows that predate the column carry no fingerprint, and a decision made
+// without one is not retroactively voided.
 func (u *Usecase) runExecutor(ctx context.Context, a *model.Approval, id string) (*model.Approval, bool, error) {
+	if a.ApprovedPayloadFingerprint != "" {
+		if current := PayloadFingerprint(a.PayloadJSON); current != a.ApprovedPayloadFingerprint {
+			u.log.Warn("approval payload drifted after approval; voiding",
+				slog.String("id", id),
+				slog.String("kind", a.Kind),
+				slog.String("approved", a.ApprovedPayloadFingerprint),
+				slog.String("current", current))
+			now := time.Now().UTC()
+			if err := u.repo.Decide(ctx, id, map[string]any{
+				"status":     model.StatusRejected,
+				"reason":     ReasonPayloadChanged,
+				"decided_at": now,
+			}); err != nil {
+				u.log.Warn("void drifted approval failed", slog.String("id", id), slog.Any("err", err))
+			}
+			if u.onPayloadChanged != nil {
+				u.onPayloadChanged(ctx, a, current)
+			}
+			fresh, _ := u.repo.Get(ctx, id)
+			return fresh, true, fmt.Errorf("approval %s voided: %s", id, ReasonPayloadChanged)
+		}
+	}
 	exec, ok := u.executors[a.Kind]
 	if !ok {
 		u.log.Warn("approved but no executor for kind", slog.String("id", id), slog.String("kind", a.Kind))

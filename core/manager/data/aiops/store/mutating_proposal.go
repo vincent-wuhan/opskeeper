@@ -32,7 +32,11 @@ func NewMutatingProposalRepo(db *gorm.DB) *MutatingProposalRepo {
 }
 
 // Insert writes a fresh proposal row in DecisionPending state. ID is
-// auto-filled by BeforeCreate when zero.
+// auto-filled by BeforeCreate when zero. A ResumePayload over the
+// model cap is refused here (errs.ErrInvalid): the builder already
+// enforces MaxResumePayloadBytes, so an oversized payload is a caller
+// bug — refusing beats silently writing a row whose truncated flag
+// lies.
 func (r *MutatingProposalRepo) Insert(ctx context.Context, p *model.MutatingProposal) error {
 	if p == nil {
 		return errs.ErrInvalid
@@ -42,6 +46,9 @@ func (r *MutatingProposalRepo) Insert(ctx context.Context, p *model.MutatingProp
 	}
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
+	}
+	if p.ResumePayload != nil && len(*p.ResumePayload) > model.MaxResumePayloadBytes {
+		return errs.ErrInvalid
 	}
 	return r.db.WithContext(ctx).Create(p).Error
 }

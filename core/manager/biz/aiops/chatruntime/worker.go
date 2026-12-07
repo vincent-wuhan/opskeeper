@@ -588,6 +588,11 @@ func (rt *Runtime) runWorker(ctx context.Context, agentDef *Agent, sessID, userT
 		systemPrompt = systemPrompt + "\n\n" + digest
 	}
 
+	// The worker turn's system prompt rides ctx the same way the
+	// coordinator's does (see stampToolContext callers): the review gate
+	// snapshots it into resume_payload. Truncation happens at persist.
+	ctx = basetool.WithSystemPrompt(ctx, systemPrompt)
+
 	// Persist the user-role prompt under the worker's session id. Same
 	// invariant Handle() honours on the coordinator path — the user turn
 	// lives on disk before the loop runs, so a crash mid-turn leaves an

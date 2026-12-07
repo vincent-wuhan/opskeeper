@@ -255,6 +255,19 @@ const (
 	ActionApprovalApprove = "approval_approve"
 	ActionApprovalReject  = "approval_reject"
 
+	// ActionApprovalPayloadChanged 记录一次「批准之后、执行之前，payload
+	// 与批准时所见的不再一致」的作废（open-webui-adopt-governance 的
+	// 指纹联动项）。
+	//
+	// 它入这个闭表的理由与 approval_reject 相同的另一半：一条批准被系统
+	// 自己撤销时，操作者看到的「已批准」与链上真正发生的事是两回事。
+	// 折进 reject 里，"人驳回的"与"指纹漂移自动作废的"就分不开——
+	// 调查者最先问的恰是后者：批准之后谁动了 payload。
+	//
+	// 无指纹的旧行不走这条（没有记录过批准时的指纹就无从比对，历史批准
+	// 保持有效），所以这一行的存在本身就说明该批准带着指纹且漂移了。
+	ActionApprovalPayloadChanged = "approval_payload_changed"
+
 	// IM 应用（飞书 / Telegram / Slack 接入）的四个动作。决策 310。
 	//
 	// 单独开这一组，而不是把它们塞进既有的 auth/plugin 类，是因为
