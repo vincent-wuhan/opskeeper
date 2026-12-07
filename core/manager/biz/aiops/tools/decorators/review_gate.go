@@ -196,6 +196,16 @@ type MutatingProposalEvent struct {
 	OperatorUserID uint64
 	SessionID      string
 	CreatedAt      time.Time
+
+	// ResumePayload is the approval-resume snapshot JSON ("in what
+	// context to do it", vs ArgsJSON's "what to do"). Nil = no
+	// snapshot; see resume_snapshot.go. Size is already capped by the
+	// builder (MaxResumePayloadBytes); the store refuses anything over.
+	ResumePayload *string
+
+	// ResumeTruncated is set when the snapshot exceeded the size cap
+	// and digest fields were cut (ai_call_dumps truncated precedent).
+	ResumeTruncated bool
 }
 
 // ReviewGateConfig parameterises the decorator. Zero values fall back
@@ -291,15 +301,18 @@ func (g *ReviewGate) InvokableRun(ctx context.Context, argsJSON string, opts ...
 	createdAt := g.nowFn().UTC()
 	proposalID := ""
 	if g.sink != nil {
+		resumePayload, resumeTruncated := ResumeSnapshotEvent(ctx, opts)
 		id, sinkErr := g.sink.Insert(ctx, MutatingProposalEvent{
-			ToolName:       info.Name,
-			ArgsJSON:       argsJSON,
-			ToolClass:      info.Class,
-			ReviewerAgent:  g.reviewerAgent,
-			ReviewerTaskID: "", // filled after spawn
-			OperatorUserID: resolved.UserID,
-			SessionID:      resolved.Tenant, // tenant carries session/user-derived id
-			CreatedAt:      createdAt,
+			ToolName:        info.Name,
+			ArgsJSON:        argsJSON,
+			ToolClass:       info.Class,
+			ReviewerAgent:   g.reviewerAgent,
+			ReviewerTaskID:  "", // filled after spawn
+			OperatorUserID:  resolved.UserID,
+			SessionID:       resolved.Tenant, // tenant carries session/user-derived id
+			CreatedAt:       createdAt,
+			ResumePayload:   resumePayload,
+			ResumeTruncated: resumeTruncated,
 		})
 		if sinkErr == nil {
 			proposalID = id
@@ -351,6 +364,7 @@ func (g *ReviewGate) InvokableRun(ctx context.Context, argsJSON string, opts ...
 
 func (g *ReviewGate) runWithDeterministicApproval(ctx context.Context, info *basetool.ToolInfo, argsJSON, reason string, opts ...basetool.InvokeOption) (string, error) {
 	proposalID := ""
+	resumePayload, resumeTruncated := ResumeSnapshotEvent(ctx, opts)
 	if g.sink != nil {
 		resolved := basetool.ResolveOptions(opts)
 		id, sinkErr := g.sink.Insert(ctx, MutatingProposalEvent{
@@ -362,6 +376,11 @@ func (g *ReviewGate) runWithDeterministicApproval(ctx context.Context, info *bas
 			OperatorUserID: resolved.UserID,
 			SessionID:      resolved.Tenant,
 			CreatedAt:      g.nowFn().UTC(),
+			// Deterministic-approval path captures the same resume
+			// context: approval mode does not change the executor's
+			// context needs.
+			ResumePayload:   resumePayload,
+			ResumeTruncated: resumeTruncated,
 		})
 		if sinkErr == nil {
 			proposalID = id

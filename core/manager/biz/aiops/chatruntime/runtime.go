@@ -745,6 +745,11 @@ func (rt *Runtime) Handle(ctx context.Context, req *Request) (*Reply, error) {
 	// persona resolved above. Stamped here because this is the one point
 	// that has all three; see stampUsageIdentity.
 	ctx = stampUsageIdentity(ctx, req, sess, personaName)
+	// The composed system prompt rides the turn ctx so the review gate
+	// can snapshot it into resume_payload (open-webui-adopt-governance).
+	// Same choke-point reasoning as stampUsageIdentity: this is the one
+	// point holding the prompt. Truncation happens at persist time.
+	ctx = basetool.WithSystemPrompt(ctx, systemPrompt)
 	return rt.runKernelTurn(ctx, req, kernelTurn{
 		Sess:            sess,
 		History:         history,

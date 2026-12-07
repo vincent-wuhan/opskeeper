@@ -114,6 +114,23 @@ type MutatingProposal struct {
 	// itself a rollback proposal.
 	RollbackOf *string `gorm:"type:char(36);column:rollback_of"`
 
+	// ResumePayload is the approval-resume snapshot (open-webui-adopt-
+	// governance; modelled after open-webui's
+	// build_tool_approval_resume_payload). While ArgsJSON answers
+	// "WHAT to do" (the operation's own parameters), resume_payload
+	// answers "IN WHAT CONTEXT to do it" — the session-level state an
+	// executor needs to re-run the tool after a human approves:
+	// session/message ids, the provider+model that was in effect, the
+	// persona, the triggering user turn, a system-prompt digest and a
+	// prior-tool-results digest. Every field is best-effort and may be
+	// absent; see BuildResumeSnapshot for the producer. Stored as JSON
+	// text, capped at MaxResumePayloadBytes with ResumeTruncated set.
+	ResumePayload *string `gorm:"type:text;column:resume_payload"`
+
+	// ResumeTruncated mirrors ai_call_dumps.truncated: true when the
+	// snapshot exceeded MaxResumePayloadBytes and fields were cut.
+	ResumeTruncated bool `gorm:"not null;default:false;column:resume_truncated"`
+
 	// CreatedAt is the intercept time (decorator entered Run);
 	// DecidedAt is when the reviewer returned.
 	CreatedAt  time.Time

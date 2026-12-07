@@ -410,4 +410,10 @@ const (
 	// 拒绝与失败同样入账，调查者最先问的恰是「谁试过读、被没被放行」。
 	ActionAICallDumpRead = auditport.ActionAICallDumpRead
 	ResourceAICallDump   = auditport.ResourceAICallDump
+
+	// open-webui-adopt-governance：批准后 payload 指纹漂移的自动作废。
+	// 与 approval_reject 并列而不折进去——「人驳回的」与「系统比对指纹
+	// 后撤销的」是两个被分开问的问题；这一行存在即说明该批准带着指纹
+	// 且批准之后 payload 变了。
+	ActionApprovalPayloadChanged = auditport.ActionApprovalPayloadChanged
 )

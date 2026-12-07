@@ -80,7 +80,24 @@ type Approval struct {
 
 	// Reason is the approver's note / reject rationale. ResultJSON holds
 	// the execution outcome after an approve runs the action.
-	Reason     *string `gorm:"type:text" json:"reason,omitempty"`
+	Reason *string `gorm:"type:text" json:"reason,omitempty"`
+
+	// ApprovedPayloadFingerprint is the CanonicalJSON SHA-256 of the
+	// payload **as the approver saw it**, stamped by the usecase on the
+	// approving signature path, before the row is decided
+	// (open-webui-adopt-governance, 指纹联动).
+	//
+	// The approval inbox executes the *stored* PayloadJSON, not what an
+	// operator read on the card, so the decision is only as good as the
+	// match between the two. At execution time the usecase recomputes the
+	// fingerprint over the stored payload and a mismatch voids the approval
+	// (status=rejected, reason=payload_changed) instead of running.
+	//
+	// Empty means the row predates this column, or the producer proposed no
+	// fingerprint-able payload: those rows are NOT retroactively voided —
+	// no recorded fingerprint means no comparison, which is the
+	// compatibility rule for historical approvals.
+	ApprovedPayloadFingerprint string `gorm:"size:64;not null;default:'';column:approved_payload_fingerprint" json:"approved_payload_fingerprint,omitempty"`
 	ResultJSON *string `gorm:"type:text" json:"result,omitempty"`
 
 	CreatedAt  time.Time  `json:"created_at"`
