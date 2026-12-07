@@ -61,6 +61,13 @@ func (m *traceSessions) UpdateToolCallResult(context.Context, string, string, *s
 func (m *traceSessions) SumTokensSince(context.Context, time.Time) (biz.TokenSums, error) {
 	return biz.TokenSums{}, nil
 }
+func (m *traceSessions) SetContextSummary(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (m *traceSessions) LatestContextSummary(_ context.Context, _ string) (string, string, error) {
+	return "", "", errs.ErrNotFound
+}
 
 // seedSession returns a repo with one session owned by uid.
 func seedSession(uid uint64) *traceSessions {
