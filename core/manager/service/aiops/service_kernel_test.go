@@ -110,6 +110,13 @@ func (m *memSessions) UpdateToolCallResult(_ context.Context, _ string, _ string
 func (m *memSessions) SumTokensSince(_ context.Context, _ time.Time) (biz.TokenSums, error) {
 	return biz.TokenSums{}, nil
 }
+func (m *memSessions) SetContextSummary(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (m *memSessions) LatestContextSummary(_ context.Context, _ string) (string, string, error) {
+	return "", "", errs.ErrNotFound
+}
 
 func newSeededSessions(uid uint64) (*memSessions, string) {
 	store := &memSessions{sessions: map[string]*model.Session{}}

@@ -45,7 +45,13 @@ type kernelTurn struct {
 	Sess *aiopsmodel.Session
 	// History is the persisted transcript, oldest first, including the user
 	// row this turn just appended. buildKernelHistory trims that row.
+	// Narrowed by the compaction stage when a checkpoint is in force
+	// (runtime.go step 4b).
 	History []*aiopsmodel.Message
+	// CompactionSummary is the checkpoint summary in force this turn
+	// ("" = none). buildKernelHistory injects it as a leading system entry
+	// ahead of the replayed plan.
+	CompactionSummary string
 	// Tools is the persona-, role- and write-gate-filtered bag, already
 	// wrapped in the per-run governance decorator.
 	Tools []basetool.BaseTool
@@ -178,7 +184,7 @@ func (rt *Runtime) runKernelTurn(ctx context.Context, req *Request, t kernelTurn
 		UserID:    req.UserID,
 		Role:      req.Role,
 		UserText:  t.UserText,
-		History:   buildKernelHistory(t.History),
+		History:   buildKernelHistoryWithSummary(t.History, t.CompactionSummary),
 		// The request carries the picker's provider as a free-form string
 		// (it is also what basetool.WithLLMChoice is stamped with). The
 		// kernel's selection is typed, so the conversion happens here,

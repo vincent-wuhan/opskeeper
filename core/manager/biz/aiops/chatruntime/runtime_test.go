@@ -123,6 +123,33 @@ func (m *memSessions) UpdateToolCallResult(_ context.Context, id string, status 
 func (m *memSessions) SumTokensSince(_ context.Context, _ time.Time) (biz.TokenSums, error) {
 	return biz.TokenSums{}, nil
 }
+func (m *memSessions) SetContextSummary(_ context.Context, messageID string, summary string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, msg := range m.messages {
+		if msg.ID == messageID {
+			msg.ContextSummary = &summary
+			return nil
+		}
+	}
+	return errs.ErrNotFound
+}
+func (m *memSessions) LatestContextSummary(_ context.Context, sessionID string) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	found := ""
+	summary := ""
+	for _, msg := range m.messages {
+		if msg.SessionID == sessionID && msg.ContextSummary != nil {
+			found = msg.ID
+			summary = *msg.ContextSummary
+		}
+	}
+	if found == "" {
+		return "", "", errs.ErrNotFound
+	}
+	return found, summary, nil
+}
 
 var idCounter atomic.Int64
 

@@ -56,7 +56,7 @@ func rewriteLiveManagerSizes(text, files, lines string) (string, int) {
 			if gotFiles == files && gotLines == lines {
 				continue
 			}
-			replacement := fmt.Sprintf("%s 个 Go 文件 / %s 行", files, lines)
+			replacement := fmt.Sprintf("%s 个 Go 文件 / %s 行", groupThousands(files), groupThousands(lines))
 			region.text = region.text[:loc[0]] + replacement + region.text[loc[1]:]
 			count++
 		}
@@ -116,6 +116,23 @@ func managerTreeSize() (files, lines string, err error) {
 		}
 	}
 	return files, lines, nil
+}
+
+// groupThousands adds comma grouping to a numeric string, matching the
+// ledger's written form (284,736) — the gate's regex accepts both, but the
+// document convention has always carried the separator.
+func groupThousands(n string) string {
+	if len(n) <= 3 {
+		return n
+	}
+	var out []byte
+	for i, c := range []byte(n) {
+		if i > 0 && (len(n)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, c)
+	}
+	return string(out)
 }
 
 // staleManagerSizeLines reports the 1-based line numbers whose size match

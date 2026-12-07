@@ -201,7 +201,17 @@ func planHistory(rows []*aiopsmodel.Message) []historyEntry {
 // buildKernelHistory renders the replay plan as the kernel-neutral message
 // list the agent request carries.
 func buildKernelHistory(rows []*aiopsmodel.Message) []ports.AgentMessage {
-	plan := planHistory(rows)
+	return buildKernelHistoryWithSummary(rows, "")
+}
+
+// buildKernelHistoryWithSummary is buildKernelHistory plus the compaction
+// checkpoint injection (context-compaction change): a non-empty summary is
+// prepended as one system entry ahead of the replayed plan (see
+// assembleHistory for why system, not a user-prefix). Order of operations:
+// plan first, summary second — the checkpoint summary describes rows that
+// are NOT in the plan, so it must sit ahead of everything the plan kept.
+func buildKernelHistoryWithSummary(rows []*aiopsmodel.Message, summary string) []ports.AgentMessage {
+	plan := assembleHistory(planHistory(rows), summary)
 	if len(plan) == 0 {
 		return nil
 	}

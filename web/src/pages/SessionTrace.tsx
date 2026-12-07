@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { Chip, PageHeader } from '@/components/ui';
+import { CompactionLabel } from '@/components/chat/CompactionLabel';
 import { useI18n } from '@/i18n/locale';
 import { usePermissions } from '@/store/me';
 import {
@@ -461,6 +462,14 @@ function TurnRow({
 
       {/* 展开的工具调用行 */}
       {toolsOpen && (turn.tool_calls ?? []).map((c) => <ToolRow key={c.id} call={c} />)}
+
+      {/* context-compaction：该轮起点为压缩 checkpoint 时渲染压缩标签行，
+          摘要可展开。旧行 / 未压缩会话缺省不渲染。 */}
+      {turn.context_summary != null && (
+        <div className="border-t border-zinc-800/60 px-4 py-1.5 pl-14">
+          <CompactionLabel summary={turn.context_summary} compactPreview />
+        </div>
+      )}
 
       {/* dump 抽屉 */}
       <DumpDrawer

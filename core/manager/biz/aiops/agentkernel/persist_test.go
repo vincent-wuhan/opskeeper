@@ -10,6 +10,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+
 	biz "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
@@ -91,6 +93,14 @@ func (r *fakeRepo) ListSessions(context.Context, uint64, int, int, *uint64) ([]*
 }
 func (r *fakeRepo) ListByParent(context.Context, string) ([]*model.Session, error) { panic("unused") }
 func (r *fakeRepo) CloseSession(context.Context, string) error                     { panic("unused") }
+
+func (r *fakeRepo) SetContextSummary(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (r *fakeRepo) LatestContextSummary(_ context.Context, _ string) (string, string, error) {
+	return "", "", errs.ErrNotFound
+}
 func (r *fakeRepo) RenameSession(context.Context, string, string) error            { panic("unused") }
 func (r *fakeRepo) DeleteSession(context.Context, string) error                    { panic("unused") }
 func (r *fakeRepo) ListMessages(context.Context, string, int) ([]*model.Message, error) {

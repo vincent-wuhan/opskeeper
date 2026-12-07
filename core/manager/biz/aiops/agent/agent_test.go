@@ -169,6 +169,14 @@ func (r *fakeRepo) SumTokensSince(_ context.Context, _ time.Time) (biz.TokenSums
 	return biz.TokenSums{}, nil
 }
 
+func (r *fakeRepo) SetContextSummary(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (r *fakeRepo) LatestContextSummary(_ context.Context, _ string) (string, string, error) {
+	return "", "", errs.ErrNotFound
+}
+
 var _ biz.SessionRepo = (*fakeRepo)(nil)
 
 // chatScript is a pre-loaded sequence of replies. It is a script rather

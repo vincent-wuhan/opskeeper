@@ -1,6 +1,8 @@
 package aiops
 
 import (
+
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"context"
 	"errors"
 	"io"
@@ -50,6 +52,14 @@ func (f *fakeRepo) SumTokensSince(_ context.Context, since time.Time) (TokenSums
 	f.called = true
 	f.gotSince = since
 	return f.out, f.err
+}
+
+func (f *fakeRepo) SetContextSummary(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (f *fakeRepo) LatestContextSummary(_ context.Context, _ string) (string, string, error) {
+	return "", "", errs.ErrNotFound
 }
 
 func newSilentLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
