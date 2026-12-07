@@ -469,10 +469,16 @@ import (
 // BuildResumeSnapshot/ResumeContext 访问器与 WithSystemPrompt ctx 标记
 // （消费者是 ReviewGate 创建点与 executor 快照消费——在途）。全部按闸门
 // 第三条如实上调。
+//
+// 957 → 958 / 633 → 632 / 324 → 326：观测查询面切片（PR #167）。+1/-1/+2
+// 的构成：provider health 的锚点表 upsert/读取与 session 折叠纯函数是
+// 新增对外入口（test-only 大头是观测 API 的权限矩阵与聚合断言）；dead
+// -1 是 provider_query.go 收编了 usage.go 的一个此前仅测试可达的
+// handler helper。构成已登记，回调点同前（观测消费端页落地时）。
 const (
-	unreachableBudget    = 957
-	deadSymbolBudget     = 633
-	testOnlySymbolBudget = 324
+	unreachableBudget    = 958
+	deadSymbolBudget     = 632
+	testOnlySymbolBudget = 326
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
