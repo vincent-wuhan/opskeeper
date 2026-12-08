@@ -800,6 +800,18 @@ const (
 	// investigator asks about first, and folding it into a generic
 	// read row would bury it.
 	ActionAICallDumpRead = "ai_dump_read"
+
+	// ActionAIProviderHealthTransition records one observed provider
+	// health state change (ai-observability task 3.1, design D5). The
+	// health classifier reads the ledger window (no probing — D5) and
+	// diffs its classification against the stored anchor; a change emits
+	// this row with from/to states and the evidence (requests, errors,
+	// p95, failover rate) in the payload, so the chain answers "when did
+	// provider X go degraded and what did the window look like" without
+	// re-querying. Success-only rows: the aggregation either observed a
+	// transition or it did not — there is no denied/failed shape of a
+	// computed comparison.
+	ActionAIProviderHealthTransition = "ai_provider_health_transition"
 )
 
 // ResourceType buckets used in the resource_type column. Same flat-list
@@ -963,6 +975,16 @@ const (
 	// must be able to filter to exactly those rows. The resource id is
 	// "<session_id>/<message_id>", the pair the read route carries.
 	ResourceAICallDump = "ai_call_dump"
+
+	// ResourceAIProvider names one AI provider catalog entry
+	// (ai-observability task 3.1). Its own bucket — not setting, not
+	// gateway_consumer — because the health question ("did this upstream
+	// degrade") is asked per provider across every consumer of it, and an
+	// operator filtering the chain for "what did the platform conclude
+	// about provider X" needs exactly these rows. The resource id is the
+	// provider catalog id, the same stable id the ledger's provider_id
+	// column carries.
+	ResourceAIProvider = "ai_provider"
 )
 
 // The write side: what a bounded context holds to declare that something

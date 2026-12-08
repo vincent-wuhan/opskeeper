@@ -78,6 +78,11 @@ const AdminWebshell = lazy(() => import('@/pages/settings/Webshell'));
 const AdminPluginReleases = lazy(() => import('@/pages/settings/PluginReleases'));
 // Deployment / runtime / version composition page.
 const RuntimePage = lazy(() => import('@/pages/admin/Runtime'));
+// AI 观测区（ai-observability tasks 2.2 / 3.3）：会话观测 + 供应商观测。
+// 挂在 /admin/observability 下——用量/成本/健康是运营（governance）侧读面，
+// 与 users/orgs/audit 同一 rail。
+const SessionsObservabilityPage = lazy(() => import('@/pages/observability/SessionsObservability'));
+const ProviderObservabilityPage = lazy(() => import('@/pages/observability/ProviderObservability'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
@@ -216,6 +221,9 @@ export default function App() {
         </Route>
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<Navigate to="users" replace />} />
+          {/* AI 观测区：会话观测为默认落点，供应商观测为兄弟 tab。 */}
+          <Route path="observability" element={<SessionsObservabilityPage />} />
+          <Route path="observability/providers" element={<ProviderObservabilityPage />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="orgs" element={<AdminOrgs />} />
           <Route path="audit" element={<AdminAuditLog />} />

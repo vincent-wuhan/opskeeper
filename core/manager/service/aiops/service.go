@@ -212,6 +212,20 @@ type Service struct {
 	// the LEDGER workstream's store is wired via SetUsageReader by the
 	// integrator (cmd/opskeeper is owned by the integration wave).
 	usageReader UsageReader
+
+	// sessionReader is the session-projection read port (usage_sessions.go,
+	// task 2.1). nil-safe: unwired, GET /v1/aiops/usage/sessions answers
+	// 501 — same contract as usageReader.
+	sessionReader SessionRowReader
+
+	// healthReader is the provider-health read port (provider_health.go,
+	// task 3.1). nil-safe: unwired, the provider routes answer 501.
+	healthReader ProviderHealthReader
+
+	// registry is the provider registry read port (provider_health.go,
+	// task 3.4). nil-safe: unwired, the provider list reports no
+	// directory and ledger-only providers all read as archived.
+	registry ProviderRegistry
 }
 
 // RuntimeHandler is the narrow contract the service depends on for the

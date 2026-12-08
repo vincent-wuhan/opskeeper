@@ -123,6 +123,10 @@ type Handler struct {
 	// usage.go / UsageService). nil = GET /v1/aiops/usage answers 501 —
 	// a service built before the ledger wave.
 	usageSvc UsageService
+	// sessionStatsSvc is the session/provider query surface (see
+	// provider_query.go / SessionStatsService). nil = the usage/sessions
+	// and providers routes answer 501.
+	sessionStatsSvc SessionStatsService
 	// patterns is the crystalliser's promotion surface; nil = the crystallised
 	// routes answer 503. See crystallized.go and SetPatterns.
 	patterns PatternReader
@@ -159,6 +163,12 @@ func NewHandler(s AIOpsService) *Handler {
 	// reader wired is the service's own nil-safe check (501 there).
 	if u, ok := s.(UsageService); ok {
 		h.usageSvc = u
+	}
+	// Same auto-detect for the session/provider query surface (tasks
+	// 2.1 / 3.1 / 3.3). The production *svc.Service satisfies it once its
+	// ports are wired; the routes' nil-safety lives in the service.
+	if ss, ok := s.(SessionStatsService); ok {
+		h.sessionStatsSvc = ss
 	}
 	return h
 }
@@ -215,6 +225,13 @@ func (h *Handler) Register(r chi.Router) {
 	// ai-observability (task 1.5): the usage ledger query — admin-only,
 	// aggregates computed at query time (design D3). Handler in usage.go.
 	r.Get("/v1/aiops/usage", h.usageLedger)
+	// ai-observability query surface (tasks 2.1 / 3.1 / 3.3 / 3.4): the
+	// session projection and provider health/stats — admin-only,
+	// aggregates computed at query time (design D3 / D5). Handlers in
+	// provider_query.go.
+	r.Get("/v1/aiops/usage/sessions", h.usageSessions)
+	r.Get("/v1/aiops/providers/health", h.providerHealth)
+	r.Get("/v1/aiops/providers/{id}/stats", h.providerStats)
 	r.Get("/v1/aiops/mentions/search", h.searchMentions)
 	r.Get("/v1/aiops/models", h.listModels)
 	r.Post("/v1/aiops/query-translate", h.queryTranslate)
