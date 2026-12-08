@@ -94,6 +94,13 @@ type Writer struct {
 
 	records  chan *model.UsageRecord
 	wg       sync.WaitGroup
+	// mu makes "is the writer closed" and "this record is queued" one
+	// indivisible decision. Capture holds it across the stopped check and
+	// the enqueue; Close holds it across the close. A WaitGroup cannot
+	// express this: Add may run after Wait returned (a legal WaitGroup
+	// order) and the record then counts accepted with no flusher left to
+	// read it — the "accepted rows lost" the race test guards against.
+	mu       sync.Mutex
 	stopOnce sync.Once
 	stopped  chan struct{}
 
@@ -157,9 +164,18 @@ func (w *Writer) Capture(ctx context.Context, r *model.UsageRecord) {
 	if w == nil || r == nil || !w.enabled {
 		return
 	}
+	// The stopped check and the enqueue are one indivisible critical
+	// section: a Capture holding mu sees the pre-close channel state, and
+	// the record it queues is guaranteed a reader, because Close cannot
+	// close(w.stopped) — and so cannot start the flusher's final drain —
+	// until this Capture releases mu. An earlier attempt used a WaitGroup
+	// for the same promise; it failed because Add-after-Wait is a legal
+	// WaitGroup interleaving, leaving an accepted record with no reader.
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	select {
 	case <-w.stopped:
-		return // closed; drop silently
+		return // closed; drop silently (never accepted, not counted)
 	default:
 	}
 	select {
@@ -201,6 +217,12 @@ func (w *Writer) Close() {
 		return
 	}
 	w.stopOnce.Do(func() {
+		// Holding mu while closing means no Capture can be between the
+		// stopped check and its enqueue: every record that checked open
+		// also queued before we signal the flusher to drain. The mutex
+		// pairs the check with the close the WaitGroup could not.
+		w.mu.Lock()
+		defer w.mu.Unlock()
 		close(w.stopped)
 	})
 	w.wg.Wait()
