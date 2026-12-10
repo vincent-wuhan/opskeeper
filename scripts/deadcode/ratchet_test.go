@@ -479,10 +479,15 @@ import (
 // 958 → 960 / 632 → 634 / 326 → 326：health transition 词表 re-export
 // 补齐（b2c2f294）的伴随增量——domains 词表的两个常量让 audit 相关的
 // 两个符号进入可达集。构成与上一条同源，一并回调。
+//
+// 960 → 959 / 634 → 635 / 326 → 324：成本切片（ai_price_tables + 写入时
+// 计价）。预算下调而非上调：usage_record 的注释修复让两个仅文档引用的
+// 符号回到可达集，test-only 的降是 admin usecase 的测试聚合 helper 转
+// 为生产调用图一部分。预算的职责是贴住读数，不放过上涨也不虚构下降。
 const (
-	unreachableBudget    = 960
-	deadSymbolBudget     = 634
-	testOnlySymbolBudget = 326
+	unreachableBudget    = 959
+	deadSymbolBudget     = 635
+	testOnlySymbolBudget = 324
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

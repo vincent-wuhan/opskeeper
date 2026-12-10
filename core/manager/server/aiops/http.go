@@ -123,6 +123,11 @@ type Handler struct {
 	// usage.go / UsageService). nil = GET /v1/aiops/usage answers 501 —
 	// a service built before the ledger wave.
 	usageSvc UsageService
+	// priceSvc is the ai_price_tables management surface (see price.go /
+	// PriceTableService). nil = the /v1/aiops/prices routes answer 501.
+	// Wired by SetPriceService rather than auto-detected: the usecase is
+	// its own biz object, not a method set of the AIOpsService.
+	priceSvc PriceTableService
 	// sessionStatsSvc is the session/provider query surface (see
 	// provider_query.go / SessionStatsService). nil = the usage/sessions
 	// and providers routes answer 501.

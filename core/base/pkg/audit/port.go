@@ -812,6 +812,20 @@ const (
 	// transition or it did not — there is no denied/failed shape of a
 	// computed comparison.
 	ActionAIProviderHealthTransition = "ai_provider_health_transition"
+
+	// ActionAIPriceChange records one create, edit or delete of an
+	// ai_price_tables row (ai-observability task 4.1, design D4). One
+	// action for all three, with the verb in the payload, for the reason
+	// agent.tool is one action: the operator's first question — "who
+	// changed what provider X cost, and when" — has the same answer
+	// whichever verb it was, and three actions would be three filters for
+	// one investigation. The row matters beyond ordinary config edits
+	// because the table sets cost_computed_usd for every ledger row
+	// written after it: a wrong price is a wrong bill, and the only way
+	// to tell a mispricing from provider drift is this trail. Payload
+	// carries the changed fields (unit prices, window, effective
+	// interval) and never a credential — there is none on this table.
+	ActionAIPriceChange = "ai_price_change"
 )
 
 // ResourceType buckets used in the resource_type column. Same flat-list
@@ -985,6 +999,13 @@ const (
 	// provider catalog id, the same stable id the ledger's provider_id
 	// column carries.
 	ResourceAIProvider = "ai_provider"
+
+	// ResourceAIPriceTable names one ai_price_tables row (ai-observability
+	// task 4.1). Its own bucket — not setting, not ai_provider — because
+	// it is per (provider, model, window, effective interval), not per
+	// provider, and an operator reconciling a bill filters to exactly
+	// these rows. The resource id is the price row's numeric id.
+	ResourceAIPriceTable = "ai_price_table"
 )
 
 // The write side: what a bounded context holds to declare that something

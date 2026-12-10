@@ -21,7 +21,7 @@
 // example (the main scenario). Lives here so reviewers
 // find it from the same rail as Users / Orgs / Audit.
 import { Suspense } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   Building2,
@@ -32,6 +32,7 @@ import {
   Users as UsersIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { Coins } from 'lucide-react';
 import type { IconType } from '@/lib/icon';
 import { PageHeader } from '@/components/ui';
 import { tr } from '@/i18n/locale';
@@ -65,11 +66,25 @@ function railItems(): RailItem[] {
   ];
 }
 
+// "AI 观测"分组下的子页。
+function observabilityChildren() {
+  return [
+    { to: 'observability', icon: Activity, label: tr('会话观测', 'Session observability') },
+    { to: 'observability/providers', icon: Activity, label: tr('供应商观测', 'Provider observability') },
+    // admin-only（含成本口径），靠上面的 observabilityExpanded 过滤。
+    { to: 'observability/prices', icon: Coins, label: tr('价目管理', 'Price tables') },
+  ];
+}
+
 export default function AdminLayout() {
   const { isAdmin } = usePermissions();
   const items = railItems().filter(
     (item) => isAdmin || item.to === 'audit' || item.to === 'runtime',
   );
+  const { pathname } = useLocation();
+  // "AI 观测"是可展开分组：选中时在 rail 里列出子页（会话 / 供应商 /
+  // 价目管理），沿既有 admin-only 过滤——非 admin 看不到价目入口。
+  const observabilityExpanded = pathname.startsWith('/admin/observability') && isAdmin;
   return (
     <main className="anim-fade flex flex-1 flex-col overflow-hidden">
       {/* Section title, so it names the SECTION and not the first leaf.
@@ -95,7 +110,30 @@ export default function AdminLayout() {
             )}
           >
             {items.map((item) => (
-              <RailLink key={item.to} item={item} />
+              <div key={item.to}>
+                <RailLink item={item} />
+                {item.to === 'observability' && observabilityExpanded && (
+                  <div className="mb-1 ml-[13px] flex flex-col gap-0.5 border-l border-zinc-800 pl-3">
+                    {observabilityChildren().map((child) => (
+                      <NavLink
+                        key={child.to}
+                        to={child.to}
+                        className={({ isActive }) =>
+                          cn(
+                            'rounded-md px-2 py-1.5 text-xs transition-colors',
+                            isActive ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-200',
+                          )
+                        }
+                      >
+                        <span className="flex items-center gap-2">
+                          <child.icon size={12} />
+                          {child.label}
+                        </span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
             ))}
           </nav>
 

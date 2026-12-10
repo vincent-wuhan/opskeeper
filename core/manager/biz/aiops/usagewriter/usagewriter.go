@@ -16,6 +16,9 @@
 //     Enqueues racing with shutdown therefore cannot panic on a closed
 //     send, and nothing that was accepted is lost.
 //   - every insert failure logs a warning and moves on.
+//   - an optional Pricer fills cost_computed_usd on the flush goroutine
+//     before the batch is written (ai-observability D4 / task 4.2). No
+//     Pricer = the pre-pricing behaviour, exactly.
 //
 // The one difference from dumpsink is batching: a ledger row is ~200
 // bytes and arrives on every LLM call, so the flusher coalesces up to
@@ -33,6 +36,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagepricing"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 )
 
@@ -67,6 +71,15 @@ type Repo interface {
 	BatchInsert(ctx context.Context, rows []*model.UsageRecord, batchSize int) error
 }
 
+// Pricer resolves the price in effect for (provider, model) at `at`;
+// *usagepricing.CachedResolver satisfies it structurally. It is called
+// on the flush goroutine only — never on the caller's, never under the
+// writer's mutex — so an implementation must not do a per-call database
+// round trip (see usagepricing.CachedResolver for the caching trade-off).
+type Pricer interface {
+	Resolve(providerID, model string, at time.Time) (*model.PriceTable, error)
+}
+
 // Config tunes the writer. Zero values pick the package defaults.
 type Config struct {
 	// QueueDepth is the buffered channel depth. Default 1024.
@@ -81,6 +94,9 @@ type Config struct {
 	// without touching the channel or the database, so the producer side
 	// needs no flag check of its own.
 	Enabled bool
+	// Pricer computes cost_computed_usd per row at flush time. nil = not
+	// computed; the column stays NULL exactly as before this field existed.
+	Pricer Pricer
 }
 
 // Writer is the async ledger port. Construct with New, hand it to the
@@ -92,8 +108,12 @@ type Writer struct {
 	enabled  bool
 	log      *slog.Logger
 
-	records  chan *model.UsageRecord
-	wg       sync.WaitGroup
+	// pricer is read-only after New: set once, then only the flush
+	// goroutine calls it, so it needs no lock. Nil = pricing off.
+	pricer Pricer
+
+	records chan *model.UsageRecord
+	wg      sync.WaitGroup
 	// mu makes "is the writer closed" and "this record is queued" one
 	// indivisible decision. Capture holds it across the stopped check and
 	// the enqueue; Close holds it across the close. A WaitGroup cannot
@@ -142,6 +162,7 @@ func New(repo Repo, cfg Config, log *slog.Logger) *Writer {
 		batch:    cfg.BatchSize,
 		interval: cfg.FlushInterval,
 		enabled:  cfg.Enabled,
+		pricer:   cfg.Pricer,
 		log:      log.With(slog.String("comp", "ai-usagewriter")),
 		records:  make(chan *model.UsageRecord, cfg.QueueDepth),
 		stopped:  make(chan struct{}),
@@ -278,6 +299,12 @@ func (w *Writer) flush(rows []*model.UsageRecord) {
 	if w.repo == nil {
 		return
 	}
+	// Price before the write, never inside it: cost_computed_usd is a
+	// column of the row being inserted, and "which price was in effect"
+	// is answered by the row's own TS (D4: 按当时价目快照算定), not by
+	// wall-clock now — a batch flushed late still prices its rows by the
+	// table that was live when the attempt happened.
+	w.price(rows)
 	// The write context is detached from any LLM call: flushes outlive
 	// the turn that produced them.
 	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
@@ -292,4 +319,56 @@ func (w *Writer) flush(rows []*model.UsageRecord) {
 		return
 	}
 	w.written.Add(uint64(len(rows)))
+}
+
+// price fills CostComputedUSD on every row of a batch. It runs on the
+// flush goroutine, before BatchInsert, and is the only place the Pricer
+// is called — so it never races Capture and never holds the writer's
+// mutex.
+//
+// "Pricing failure must not lose the ledger row." Every failure mode —
+// no pricer, no price, resolver error, a price the ledger column cannot
+// express — leaves CostComputedUSD NULL and the row is still inserted.
+// Only a resolver error is worth a log line: "no price" is the normal
+// state of an unpriced model and would be noise on every row.
+//
+// The model is matched on ModelServed (what the provider billed), with
+// ModelRequested as the fallback when the provider reported none.
+func (w *Writer) price(rows []*model.UsageRecord) {
+	if w.pricer == nil {
+		return
+	}
+	for _, r := range rows {
+		if r == nil || r.ProviderID == "" {
+			continue
+		}
+		m := r.ModelServed
+		if m == "" {
+			m = r.ModelRequested
+		}
+		if m == "" {
+			continue
+		}
+		p, err := w.pricer.Resolve(r.ProviderID, m, r.TS)
+		if err != nil {
+			w.log.Warn("ai usage ledger pricing failed; row written with cost_computed_usd NULL",
+				slog.String("provider", r.ProviderID),
+				slog.String("model", m),
+				slog.Any("err", err),
+			)
+			continue
+		}
+		if p == nil {
+			continue // no price for this provider/model: NULL, not 0
+		}
+		// The ledger column is cost_computed_USD. A price row in another
+		// currency is valid data but not convertible here (no FX rate in
+		// phase 1); writing its number would be a silent unit error.
+		if p.Currency != "" && p.Currency != model.UsageCurrencyDefault {
+			continue
+		}
+		if c := usagepricing.ComputeCost(p, usagepricing.TokenCountsOf(r), r.TS); c != nil {
+			r.CostComputedUSD = c
+		}
+	}
 }

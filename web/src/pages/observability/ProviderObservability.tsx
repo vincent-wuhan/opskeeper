@@ -79,9 +79,14 @@ export default function ProviderObservabilityPage() {
     <>
       <PageHeader
         leading={
-          <Link to="/admin/observability" className="hover:text-zinc-300">
-            {tr('← 会话观测', '← Session observability')}
-          </Link>
+          <span className="flex flex-wrap gap-x-3">
+            <Link to="/admin/observability" className="hover:text-zinc-300">
+              {tr('← 会话观测', '← Session observability')}
+            </Link>
+            <Link to="/admin/observability/prices" className="hover:text-zinc-300">
+              {tr('→ 价目管理', '→ Price tables')}
+            </Link>
+          </span>
         }
         title={tr('供应商观测', 'Provider observability')}
         subtitle={

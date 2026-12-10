@@ -458,6 +458,13 @@ var Verdicts = []Verdict{
 	{File: "core/manager/server/alert/http.go", Route: "/v1/alert-rules/{id}", Handler: "h.updateRule"},
 	{File: "core/manager/server/alert/http.go", Route: "/v1/alert-rules/{id}", Handler: "h.deleteRule"},
 	{File: "core/manager/server/alert/http.go", Route: "/v1/alert-rules/{id}/enabled", Handler: "h.setRuleEnabled"},
+	// Price-table administration (ai-observability task 4.1). Each of the
+	// three writes stages one ai_price_change row through auditPrice →
+	// SetAuditEvent, so Backlog is empty: these are audited today, and the
+	// reason a price changed is the first thing a bill asks.
+	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices", Handler: "h.priceCreate"},
+	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices/{id}", Handler: "h.priceUpdate"},
+	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices/{id}", Handler: "h.priceDelete"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/promote", Handler: "h.promoteCrystallized"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/release", Handler: "h.releaseCrystallized"},
 	{File: "core/manager/server/approval/http.go", Route: "/v1/approvals/{id}/approve", Handler: "h.approve"},
