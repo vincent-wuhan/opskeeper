@@ -42,7 +42,19 @@ func newLedgerCompleter(
 	if !settingSvc.AgentUsageLedgerEnabled(rootCtx) {
 		return otelgenai.NewClient(registry)
 	}
-	writer := usagewriter.New(manageraiopsdata.NewUsageRepo(db), usagewriter.Config{Enabled: true}, log.With(slog.String("comp", "usage-ledger")))
+	// Cost slice (ai-observability 4.2): the writer prices each row at
+	// flush time against the table in effect at the row's own TS — the
+	// D4 "priced at write time, revisions never rewrite history" rule.
+	// The resolver caches the whole table (TTL 0 = 30s default): pricing
+	// runs on the flush goroutine, and a per-row DB read there would make
+	// price lookup the ledger's bottleneck. Trade-off — a price edit is
+	// visible to computation at most 30s late — is recorded in
+	// usagepricing/cached.go.
+	// Pricer failure never drops a row (usagewriter.price: warn + NULL).
+	writer := usagewriter.New(manageraiopsdata.NewUsageRepo(db), usagewriter.Config{
+		Enabled: true,
+		Pricer:  manageraiopsdata.NewUsagePricer(db, 0, log.With(slog.String("comp", "usage-pricing"))),
+	}, log.With(slog.String("comp", "usage-ledger")))
 	// Close is deferred by the caller that owns the process lifetime;
 	// main.go registers it next to the model registry's own Close.
 	go func() {

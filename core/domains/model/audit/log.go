@@ -418,6 +418,14 @@ const (
 	ActionAIProviderHealthTransition = auditport.ActionAIProviderHealthTransition
 	ResourceAIProvider               = auditport.ResourceAIProvider
 
+	// ai-observability：价目表（ai_price_tables）的增改删留痕（成本切片 4.1）。
+	// 价目决定其后每一行账本的 cost_computed_usd——价错了就是账错了，
+	// 要区分「价目被改过」与「供应商自己变了」，只能靠这一行。
+	ActionAIPriceChange = auditport.ActionAIPriceChange
+	// 价目表行是按 (provider, model, 费率窗口, 生效区间) 一行，不是按供应商，
+	// 所以不并入 ai_provider：对账的人要筛的正是「这一条价目」。
+	ResourceAIPriceTable = auditport.ResourceAIPriceTable
+
 	// open-webui-adopt-governance：批准后 payload 指纹漂移的自动作废。
 	// 与 approval_reject 并列而不折进去——「人驳回的」与「系统比对指纹
 	// 后撤销的」是两个被分开问的问题；这一行存在即说明该批准带着指纹

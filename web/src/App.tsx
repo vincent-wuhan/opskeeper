@@ -83,6 +83,8 @@ const RuntimePage = lazy(() => import('@/pages/admin/Runtime'));
 // 与 users/orgs/audit 同一 rail。
 const SessionsObservabilityPage = lazy(() => import('@/pages/observability/SessionsObservability'));
 const ProviderObservabilityPage = lazy(() => import('@/pages/observability/ProviderObservability'));
+// 价目管理（task 4.1）：provider/model 的 token 单价、折扣与生效区间。
+const PriceTablesPage = lazy(() => import('@/pages/observability/PriceTables'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
@@ -224,6 +226,7 @@ export default function App() {
           {/* AI 观测区：会话观测为默认落点，供应商观测为兄弟 tab。 */}
           <Route path="observability" element={<SessionsObservabilityPage />} />
           <Route path="observability/providers" element={<ProviderObservabilityPage />} />
+          <Route path="observability/prices" element={<PriceTablesPage />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="orgs" element={<AdminOrgs />} />
           <Route path="audit" element={<AdminAuditLog />} />

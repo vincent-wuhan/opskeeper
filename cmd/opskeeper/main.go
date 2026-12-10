@@ -4048,6 +4048,13 @@ func main() {
 			logsHandler.Register(protected)
 			tracesHandler.Register(protected)
 			aiopsHandler.Register(protected)
+			// ai-observability cost slice (tasks 4.1/4.2): price-table
+			// admin routes + write-time pricing. The service is the
+			// pricingadmin usecase over the same gorm DB; RegisterPrices
+			// is separate from Register so the four routes mount only when
+			// the service is wired (nil service → 501, the trace precedent).
+			aiopsHandler.SetPriceService(manageraiopsdata.NewPriceTableService(db))
+			aiopsHandler.RegisterPrices(protected)
 			if nodeAgentHandler != nil {
 				nodeAgentHandler.Register(protected)
 			}

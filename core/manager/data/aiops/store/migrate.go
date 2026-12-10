@@ -40,6 +40,10 @@ import (
 // (the PiG completer behind chat) are both aiops, and ai_price_tables /
 // ai_budgets are slated for the same migration. See model.UsageRecord.
 //
+// ai_price_tables (ai-observability D4 / tasks 4.1-4.2) is the price table
+// cost_computed_usd is calculated against at write time. Same table, same
+// reason. See model.PriceTable for the unit convention.
+//
 // Per-call audit columns (ai-session-audit D1: cache_read_tokens,
 // cache_write_tokens, reported_total_tokens, cost_usd, duration_ms,
 // request_id) ride the same AutoMigrate on model.Message. Adding
@@ -56,6 +60,7 @@ func Migrate(db *gorm.DB) error {
 		&model.QueryTemplate{},
 		&model.CallDump{},
 		&model.UsageRecord{},
+		&model.PriceTable{},
 		// ai_provider_health_states (ai-observability task 3.1 / D5) — the
 		// per-provider "last classified state" anchor the health query
 		// diffs against to detect transitions. See model.ProviderHealthState
