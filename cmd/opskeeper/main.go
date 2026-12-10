@@ -107,8 +107,8 @@ import (
 	managerdevicedata "github.com/vincent-wuhan/opskeeper/core/manager/data/device/store"
 	manageredgedata "github.com/vincent-wuhan/opskeeper/core/manager/data/edge/store"
 	managertopologydata "github.com/vincent-wuhan/opskeeper/core/manager/data/topology/store"
-	managermodelalert "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
+	managermodelalert "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigcoding"
@@ -135,8 +135,8 @@ import (
 	managersecretdata "github.com/vincent-wuhan/opskeeper/core/domains/data/secret/store"
 	managersettingdata "github.com/vincent-wuhan/opskeeper/core/domains/data/setting/store"
 	settingmodel "github.com/vincent-wuhan/opskeeper/core/domains/model/setting"
-	aiopsinvestigator "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/investigator"
 	aiopsdumpsink "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/dumpsink"
+	aiopsinvestigator "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/investigator"
 	managerbizaiopsmentions "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/mentions"
 	aiopstoolsbase "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	aiopstoolsdec "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
@@ -699,7 +699,8 @@ func main() {
 	// 没有日志更坏，因为它让运维以为这件事已经处理过了。
 	approvalUC := managerbizapproval.NewUsecase(managerapprovaldata.NewRepo(db),
 		log.With(slog.String("comp", "approval"))).
-		WithDualSignGate(newDualSignGate(dsp, log.With(slog.String("comp", "dualsign"))))
+		WithDualSignGate(newDualSignGate(dsp, log.With(slog.String("comp", "dualsign")))).
+		OnPayloadChanged(payloadChangedAuditSink(auditUC))
 	auditRetentionDays := 180
 	if v := os.Getenv("OPSKEEPER_AUDIT_RETENTION_DAYS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -5421,6 +5422,14 @@ type kernelWiring struct {
 	// transport and its prompt-cache session id are shared, not duplicated.
 	Models *pigmodel.Registry
 	// Gate decides whether a mutating call may run.
+	//
+	// It is the concrete DeferredGate rather than ports.ApprovalGate because
+	// the assembly keeps using it as one: the MCP registrar adds declared
+	// tools to it (kernelGate.Add) and the boot check reads Declared().
+	// The kernel itself never sees this value directly — buildAIOpsRuntime
+	// hands it a RecoverGate wrapping it (open-webui-adopt-governance,
+	// recover-to-human), so a gate that panics, errors, or returns a
+	// decision the port cannot express is a refusal, never a grant.
 	Gate *agentkernel.DeferredGate
 	// Audit receives the gate's decisions. The same ledger the rest of the
 	// control plane writes to.
@@ -5670,7 +5679,7 @@ func buildAIOpsRuntime(
 		}
 		k, kerr := newAgentKernel(agentKernelInput{
 			Models:                 wiring.Models,
-			Gate:                   wiring.Gate,
+			Gate:                   kernelApprovalGate(wiring.Gate, log.With(slog.String("comp", "agentkernel-recovergate"))),
 			Sessions:               sessions,
 			Audit:                  wiring.Audit,
 			Budget:                 kernelBudget,
