@@ -119,11 +119,16 @@ func TestPayloadChangedAuditSinkNeverCarriesThePayload(t *testing.T) {
 	rec := &recordingAuditer{}
 	sink := payloadChangedAuditSink(rec)
 
-	const secretCommand = "curl -H 'Authorization: Bearer sk-live-SHOULD-NOT-REACH-THE-LEDGER' https://example.invalid"
+	// A distinctive marker rather than a credential-shaped string: what
+	// this test needs is a payload that cannot appear in the row by
+	// accident, and a token-shaped fixture tripped the open-source gate's
+	// credential scan on the way in. The payload's sensitivity is the
+	// reason for the assertion; its shape is not part of it.
+	const payloadMarker = "PAYLOAD-BODY-MUST-NOT-REACH-THE-AUDIT-ROW"
 	sink(context.Background(), &modelapproval.Approval{
 		ID:                         "apr_drift_2",
 		Kind:                       "shell_command",
-		PayloadJSON:                secretCommand,
+		PayloadJSON:                `{"unit":"nginx","marker":"` + payloadMarker + `"}`,
 		ApprovedPayloadFingerprint: "aaaa1111ffff",
 	}, "bbbb2222eeee")
 
@@ -134,7 +139,7 @@ func TestPayloadChangedAuditSinkNeverCarriesThePayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal event: %v", err)
 	}
-	if s := string(raw); containsAny(s, "sk-live-SHOULD-NOT-REACH-THE-LEDGER", secretCommand, "example.invalid") {
+	if s := string(raw); containsAny(s, payloadMarker, `"unit"`) {
 		t.Errorf("the audit row carries the approved payload itself:\n%s", s)
 	}
 }
