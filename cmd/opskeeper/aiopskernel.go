@@ -287,3 +287,38 @@ func checkMutatingToolsDeclared(ctx context.Context, tools []aiopstoolsbase.Base
 // only its own rows would report an intact chain while a hole sat
 // between two of them.
 func chainVerifier(a *audit.Usecase) agentkernel.LedgerVerifier { return a }
+
+// kernelApprovalGate is the gate the agent kernel is handed: the
+// assembly's DeferredGate behind RecoverGate.
+//
+// The split exists because two callers need the gate as its concrete type
+// and one needs it as a port. The MCP registrar adds declared tools to it
+// (kernelGate.Add) and the boot check reads Declared(); both are methods of
+// *agentkernel.DeferredGate. The kernel only ever calls Request and Pending,
+// through ports.ApprovalGate — and it is the one caller whose answer decides
+// whether a mutating call runs.
+//
+// So the kernel gets the wrapped form and nothing else changes:
+// RecoverGate turns a panic, an error, or a decision the port cannot express
+// into a refusal or a re-queue rather than a grant
+// (open-webui-adopt-governance, recover-to-human). It is the outermost
+// wrapper because it judges nothing — it only guarantees that the wrapped
+// gate's answer survives delivery.
+//
+// This is a named function rather than an inline wrap at the call site so
+// the wiring is a fact a test can reach: a closure inside buildAIOpsRuntime
+// would be a guarantee nobody could assert on, and the failure it prevents
+// — a gate panic unwinding a tool hook into something that reads as
+// permission — is not one a green build rules out.
+//
+// A nil gate is passed through as nil. newAgentKernel refuses a nil gate
+// before the kernel is built, and wrapping it here would hide that
+// misconfiguration behind a wrapper that refuses everything: still safe,
+// but it would read as "every tool is denied" rather than as the assembly
+// error it is.
+func kernelApprovalGate(gate *agentkernel.DeferredGate, log *slog.Logger) ports.ApprovalGate {
+	if gate == nil {
+		return nil
+	}
+	return agentkernel.NewRecoverGate(gate, log)
+}
