@@ -1,0 +1,38 @@
+# Tasks: ai-usage-identity
+
+顺序即依赖顺序。A 组不依赖设计决策，可先行；B 组需要 design 先定范围；C 组依赖 A、B。
+每组独立成 PR，合并后才进入下一组。
+
+## 0. 前置确认（不是代码）
+
+- [ ] 0.1 确认生产环境 `ai_usage_ledger_enabled` 的实际状态，并决定打开时机（建议：本 change 的 A、B 合并后再开，避免产生不可归属的存量行）
+
+## A. 非聊天路径盖章
+
+- [ ] A.1 写覆盖测试（先红后绿）：对 investigator / loop / RCA / flow 各一条，断言"模型调用时 ctx 上带有正确的身份"——当前应当失败
+- [ ] A.2 investigator：`runOne` 调模型前盖章（`incident.ID` + `AgentRole="investigator"`）
+- [ ] A.3 loop：`CallInput` 增加 incident 字段；编排方填入；`LLMCaller.Call` 调模型前盖章（incident + phase 名）
+- [ ] A.4 RCA / flow：按各自持有的身份盖章
+- [ ] A.5 `source` 标签按调用方传入，去掉 `ledger_completer.go` 里硬编码的 `"chat"`
+- [ ] A.6 修正 `basetool/usage_identity.go` 文件头注释，使其与实际接线一致（或在其中指明 chat 那条的 state 由 B 决定）
+- [ ] A.7 加一条守卫：账本里 `source` 的取值词表集中声明，新增调用方必须登记（防止再次出现错标）
+
+## B. chat 主路径接入账本
+
+design 先回答 proposal 里的三个问题，再拆任务。下列是已确定的：
+
+- [ ] B.1 design：定 chat 记账的范围（哪些调用算用户用量、哪些算平台开销）
+- [ ] B.2 design：定流式调用的用量结算点（与 kernel 现有的 `Spender` / `chargeBudget` 的关系）
+- [ ] B.3 design：定记账失败时 chat 的行为（账本写失败不得让对话失败）
+- [ ] B.4 实现并覆盖测试（任务在 design 定稿后补充）
+
+## C. 挂载预算拦截
+
+- [ ] C.1 design：定 `usagebudget.Allow` 的挂载点，以及各 scope 类型能否拦截（incident 可；team 因账本无 team 列暂不可）
+- [ ] C.2 实现挂载，覆盖"未接线时放行""存储出错时拒绝"两种边界
+- [ ] C.3 端到端：超限 → 告警 / 提案 → 批准 → 拦截生效 → 窗口滚动后恢复
+
+## 收尾
+
+- [ ] D.1 ai-observability 的任务清单里标注 4.3–4.5 已合并（#172），并注明 `Allow` 的挂载由本 change 承接
+- [ ] D.2 在生产开关打开、运行一个完整周期后，核对账本里 `unattributed` 行的占比（这是"哪个调用方忘了盖章"的度量，现有注释已把它定为指标）
