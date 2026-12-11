@@ -492,10 +492,15 @@ import (
 // 个是 AllowFunc 与 AlertDedupeKey——调用点在装配根，随本切片的接线落地；
 // test-only +8 是评估器与列表用量两套测试的替身。回调点：装配根接线与
 // 身份链补全（Allow 的挂载依赖它）落地时重取。
+//
+// 970 → 971 / 638 → 638 / 332 → 333：预算切片的域边界修复。aiops 不再引用
+// approval（决策 284）后，预算域自己声明四个审批结局常量，+1 是这组
+// 常量的 test-only 引用。dead 不变：搬走的 approvalmodel 引用由装配根
+// 的适配器承接，生产调用边没有净增。
 const (
-	unreachableBudget    = 970
+	unreachableBudget    = 971
 	deadSymbolBudget     = 638
-	testOnlySymbolBudget = 332
+	testOnlySymbolBudget = 333
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to
