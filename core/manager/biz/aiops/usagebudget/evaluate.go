@@ -13,7 +13,6 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/alert"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
-	approvalmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
 // BlockPayload is the proposal payload a block-action budget carries. It
@@ -134,16 +133,16 @@ func (u *Usecase) evaluateOne(ctx context.Context, b *model.AIBudget, now time.T
 	// the window has not rolled, but a human may have answered.
 	if b.BlockState == model.BudgetBlockPending && b.BlockApprovalID != "" {
 		switch decided[b.BlockApprovalID] {
-		case approvalmodel.StatusRejected:
+		case ApprovalRejected:
 			// A human refused the cut. Final for this window.
 			if err := u.repo.SetBlockState(ctx, b.ID, start, model.BudgetBlockRejected); err != nil {
 				return nil, err
 			}
 			b.BlockState = model.BudgetBlockRejected
-		case approvalmodel.StatusExecuted:
+		case ApprovalExecuted:
 			// Approved and the executor ran: the executor already wrote
 			// "approved". Nothing to do; fall through with the state as is.
-		case approvalmodel.StatusApproved:
+		case ApprovalApproved:
 			// Approved while no executor is registered for the kind, so the
 			// row was decided and never run. The human's answer stands on
 			// its own; the block is put in force here rather than left as
@@ -152,7 +151,7 @@ func (u *Usecase) evaluateOne(ctx context.Context, b *model.AIBudget, now time.T
 				return nil, err
 			}
 			b.BlockState = model.BudgetBlockApproved
-		case approvalmodel.StatusFailed:
+		case ApprovalFailed:
 			// Approved, and the executor errored — the write did not land.
 			// Treated as NOT in force, the same way the agentkernel inbox
 			// reads a failed row (ApprovalDenied, cmd/opskeeper/

@@ -140,6 +140,31 @@ const (
 	SourceSystem = "system"
 )
 
+// The four outcomes a block proposal can have left the inbox with, in
+// this package's own spelling.
+//
+// These are the approval row's status values, restated here because the
+// domain gate reads core/manager/model/approval as the approval domain,
+// and aiops -> approval is an edge that was removed on purpose (decision
+// 284). The evaluator reconciles a pending block against these, and the
+// budget repo — in data/aiops, where data -> approval IS a declared edge —
+// is the one place that names model/approval to produce them.
+//
+// TestApprovalOutcomesMatchTheApprovalModel pins each value to
+// model/approval's, in a test file: test-only imports cross the edge
+// freely, and that is what keeps two spellings of "rejected" from
+// silently becoming three.
+const (
+	// ApprovalRejected: a human refused the cut. Final for the window.
+	ApprovalRejected = "rejected"
+	// ApprovalExecuted: approved and the executor ran.
+	ApprovalExecuted = "executed"
+	// ApprovalApproved: approved while no executor ran for the kind.
+	ApprovalApproved = "approved"
+	// ApprovalFailed: approved, and the executor errored.
+	ApprovalFailed = "failed"
+)
+
 // Usecase is the budget facade: management CRUD, the evaluator and Allow.
 type Usecase struct {
 	repo    Repo

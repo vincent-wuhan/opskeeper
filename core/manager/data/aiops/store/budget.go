@@ -207,6 +207,25 @@ func (r *BudgetRepo) updateInWindow(ctx context.Context, id uint64, windowStart 
 	return nil
 }
 
+// budgetApprovalOutcome maps an approval row's status onto the budget
+// package's outcome vocabulary. The two spellings are identical today;
+// the mapping exists so that stays a checked fact instead of an
+// assumption — see TestBudgetApprovalOutcomesMatchTheApprovalModel.
+func budgetApprovalOutcome(status string) string {
+	switch status {
+	case approvalmodel.StatusRejected:
+		return usagebudget.ApprovalRejected
+	case approvalmodel.StatusExecuted:
+		return usagebudget.ApprovalExecuted
+	case approvalmodel.StatusApproved:
+		return usagebudget.ApprovalApproved
+	case approvalmodel.StatusFailed:
+		return usagebudget.ApprovalFailed
+	default:
+		return status
+	}
+}
+
 // DecidedBlockApprovals reads the approvals table for decided
 // ai_budget_block rows. The join lives here and not in the usecase: the
 // evaluator must learn that a human REJECTED a cut (so it stops asking
@@ -225,7 +244,15 @@ func (r *BudgetRepo) DecidedBlockApprovals(ctx context.Context) (map[string]stri
 	}
 	out := make(map[string]string, len(rows))
 	for _, row := range rows {
-		out[row.ID] = row.Status
+		// The row's status is translated into the budget package's own
+		// outcome vocabulary here. This is the one layer allowed to name
+		// model/approval on this path: data -> approval is a declared
+		// domain edge, and aiops -> approval is not (decision 284). An
+		// unrecognized status is kept as-is rather than dropped or
+		// coerced — the evaluator then matches none of its cases and the
+		// block stays pending, which is the honest report for an outcome
+		// this build does not understand.
+		out[row.ID] = budgetApprovalOutcome(row.Status)
 	}
 	return out, nil
 }
