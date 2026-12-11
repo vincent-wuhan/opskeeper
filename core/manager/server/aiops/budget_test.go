@@ -203,7 +203,9 @@ func budgetHandlerWithStore(t *testing.T) (*Handler, *usagebudget.Usecase, *gorm
 	if err := db.AutoMigrate(&model.AIBudget{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	svc, _ := manageraistore.NewBudgetService(db, nil)
+	// The budget store reads approval statuses through this package's own
+	// test vocabulary; the production one lives at the composition root.
+	svc, _ := manageraistore.NewBudgetService(db, storeTestApprovalVocabulary{}, nil)
 	h := NewHandler(&fakeService{})
 	h.SetBudgetService(svc)
 	return h, svc, db
@@ -456,3 +458,11 @@ func TestBudgetRoutes_AreRegisteredUnderTheirOwnFamily(t *testing.T) {
 		t.Fatalf("GET /v1/aiops/budgets: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// storeTestApprovalVocabulary is any non-nil vocabulary for the server
+// package's wiring test: the management routes never read decided approvals,
+// so its answers are not exercised.
+type storeTestApprovalVocabulary struct{}
+
+func (storeTestApprovalVocabulary) IsPending(string) bool           { return false }
+func (storeTestApprovalVocabulary) BudgetOutcomeOf(s string) string { return s }

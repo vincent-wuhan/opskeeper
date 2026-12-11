@@ -42,6 +42,8 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	managerbizapproval "github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
+	manageraistore "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
+	modelapproval "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
 // budgetProposer adapts *approval.Usecase onto usagebudget.Proposer.
@@ -88,3 +90,41 @@ func (p *budgetProposer) Propose(ctx context.Context, in usagebudget.ProposalReq
 
 // Compile-time proof the adapter satisfies the port it exists to bridge.
 var _ usagebudget.Proposer = (*budgetProposer)(nil)
+
+// approvalStatusVocabulary is the read half of the same boundary: how the
+// budget store reads the approvals table's status column without naming
+// model/approval itself. The store sits in the aiops domain (see
+// ApprovalStatusVocabulary's comment in data/aiops/store/budget.go), so the
+// approval model's spellings are supplied from here, where every other
+// producer that sets them already lives.
+type approvalStatusVocabulary struct{}
+
+// IsPending reports whether an approval row is still awaiting a human.
+func (approvalStatusVocabulary) IsPending(status string) bool {
+	return status == modelapproval.StatusPending
+}
+
+// BudgetOutcomeOf translates a decided row's status into the budget
+// package's outcome vocabulary. The two spellings are identical today; the
+// translation exists so that stays a checked fact (see
+// budget_proposer_test.go) instead of an assumption — a renamed value on
+// either side would otherwise leave a rejected block matching no case and
+// reported as pending forever. Anything this build does not recognise is
+// returned unchanged.
+func (approvalStatusVocabulary) BudgetOutcomeOf(status string) string {
+	switch status {
+	case modelapproval.StatusRejected:
+		return usagebudget.ApprovalRejected
+	case modelapproval.StatusExecuted:
+		return usagebudget.ApprovalExecuted
+	case modelapproval.StatusApproved:
+		return usagebudget.ApprovalApproved
+	case modelapproval.StatusFailed:
+		return usagebudget.ApprovalFailed
+	default:
+		return status
+	}
+}
+
+// Compile-time proof the vocabulary satisfies the store's port.
+var _ manageraistore.ApprovalStatusVocabulary = approvalStatusVocabulary{}

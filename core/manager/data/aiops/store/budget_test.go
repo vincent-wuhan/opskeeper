@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
+	approvalmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
 var bBase = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) // a Monday
@@ -301,3 +303,111 @@ func TestBudgetRepo_BlockedIsDerivedAndCheckConstraints(t *testing.T) {
 		t.Errorf("a refused row is in the table: %+v", rows)
 	}
 }
+
+// The budget store reads approval statuses through a vocabulary the
+// composition root supplies; it is in the aiops domain and must not name
+// model/approval (decision 284). These two tests pin the store's side of
+// that: it consults the vocabulary, and it does not invent one.
+
+// TestBudgetRepoDecidedConsultsTheWiredVocabulary: the store does not decide
+// for itself which statuses are pending or what they mean in the budget's
+// vocabulary — it asks. A store that guessed "anything not in a hard-coded
+// list is decided" would reconcile a block on a status the evaluator has
+// never heard of.
+func TestBudgetRepoDecidedConsultsTheWiredVocabulary(t *testing.T) {
+	db, _ := newUsageDB(t)
+	// The approvals table belongs to the approval domain; create it the way
+	// the wiring test does, so the store's read has something to read.
+	if err := db.AutoMigrate(&approvalmodel.Approval{}); err != nil {
+		t.Fatalf("approvals migrate: %v", err)
+	}
+	repo := NewBudgetRepo(db)
+	if err := repo.Create(context.Background(), &model.AIBudget{ScopeType: "user", ScopeID: "7", Period: "daily", Action: "block", TokenLimit: i64Store(10), Enabled: true}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	spy := &recordingVocabulary{pending: map[string]bool{"waiting": true}}
+	repo.SetApprovalStatusVocabulary(spy)
+	// The approvals table is the approval domain's; the store only reads
+	// it. Seed one row per status shape directly.
+	for id, status := range map[string]string{"a-wait": "waiting", "a-rej": "refused", "a-odd": "something-new"} {
+		if err := db.Exec("INSERT INTO approvals (id, kind, status, title, payload_json) VALUES (?, ?, ?, ?, ?)", id, usagebudget.KindBlock, status, "seed "+id, "{}").Error; err != nil {
+			t.Fatalf("seed approval %s: %v", id, err)
+		}
+	}
+
+	decided, err := repo.DecidedBlockApprovals(context.Background())
+	if err != nil {
+		t.Fatalf("DecidedBlockApprovals: %v", err)
+	}
+
+	// Pending is excluded, and only the wired vocabulary says which is pending.
+	if _, ok := decided["a-wait"]; ok {
+		t.Errorf("the pending row was reported as decided")
+	}
+	if got := decided["a-rej"]; got != "refused-in-budget-terms" {
+		t.Errorf("decided[refused] = %q, want the vocabulary's translation", got)
+	}
+	if got := decided["a-odd"]; got != "refused-in-budget-terms" {
+		t.Errorf("decided[unknown status] = %q, want the vocabulary's answer for it, not the store's guess", got)
+	}
+}
+
+// TestBudgetRepoDecidedWithoutAVocabularyReportsNothing: unwired, the store
+// cannot tell which statuses are decided and says so by reporting none,
+// rather than reading the table with assumptions. The evaluator then keeps
+// every pending block pending — the honest state for "I cannot read the
+// inbox" — and the alert-action budgets on the same pass still run.
+func TestBudgetRepoDecidedWithoutAVocabularyReportsNothing(t *testing.T) {
+	db, _ := newUsageDB(t)
+	if err := db.AutoMigrate(&approvalmodel.Approval{}); err != nil {
+		t.Fatalf("approvals migrate: %v", err)
+	}
+	repo := NewBudgetRepo(db)
+	if err := db.Exec("INSERT INTO approvals (id, kind, status, title, payload_json) VALUES (?, ?, ?, ?, ?)", "a-rej", usagebudget.KindBlock, "rejected", "seed a-rej", "{}").Error; err != nil {
+		t.Fatalf("seed approval: %v", err)
+	}
+
+	decided, err := repo.DecidedBlockApprovals(context.Background())
+	if err != nil {
+		t.Fatalf("DecidedBlockApprovals with no vocabulary: %v", err)
+	}
+	if len(decided) != 0 {
+		t.Errorf("decided = %v with no vocabulary wired, want none: the store cannot read the inbox without being told what its statuses mean", decided)
+	}
+}
+
+// TestNewBudgetServiceRefusesAnUnwiredVocabulary: the vocabulary is a
+// required argument, not a setter. A forgotten one must not yield a
+// working-looking budget service whose blocks never lift after a refusal.
+func TestNewBudgetServiceRefusesAnUnwiredVocabulary(t *testing.T) {
+	db, _ := newUsageDB(t)
+
+	u, allow := NewBudgetService(db, nil, nil)
+	if u != nil || allow != nil {
+		t.Fatalf("NewBudgetService(db, nil, nil) = (%v, %v), want (nil, nil): an unreadable inbox must fail at first use, not silently never lift a block", u, allow != nil)
+	}
+
+	u, allow = NewBudgetService(db, approvalStatusVocabularyForTest{}, nil)
+	if u == nil || allow == nil {
+		t.Fatal("NewBudgetService with a vocabulary returned nil")
+	}
+}
+
+// recordingVocabulary answers from its own made-up spellings, so a store
+// that bypassed it and hard-coded the approval model's values would fail
+// the test that uses it.
+type recordingVocabulary struct{ pending map[string]bool }
+
+func (v recordingVocabulary) IsPending(status string) bool { return v.pending[status] }
+
+func (v recordingVocabulary) BudgetOutcomeOf(status string) string {
+	return "refused-in-budget-terms"
+}
+
+// approvalStatusVocabularyForTest is any non-nil vocabulary; its answers
+// are not exercised by the test that uses it.
+type approvalStatusVocabularyForTest struct{}
+
+func (approvalStatusVocabularyForTest) IsPending(string) bool           { return false }
+func (approvalStatusVocabularyForTest) BudgetOutcomeOf(s string) string { return s }

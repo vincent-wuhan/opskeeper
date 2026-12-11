@@ -9,6 +9,7 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	bizapproval "github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
+	manageraistore "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
 	modelapproval "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
@@ -177,4 +178,106 @@ func TestBudgetProposerSatisfiesThePort(t *testing.T) {
 	if string(domain.ClassDestructive) != "destructive" {
 		t.Fatalf("domain.ClassDestructive is now %q; update the expectation here and re-read the dual-sign policy, which matches on this string", string(domain.ClassDestructive))
 	}
+}
+
+// ---- the read half: how the budget store reads approval statuses ----
+//
+// The store is in the aiops domain and must not name model/approval, so
+// approvalStatusVocabulary answers for it from here. The tests below are
+// the guard that used to sit in data/aiops/store (budget_outcome_test.go);
+// they moved with the code when the mapping did.
+
+// TestApprovalVocabularyMapsEachOutcome: every outcome the approval model
+// declares translates to its budget counterpart, and nothing else does.
+func TestApprovalVocabularyMapsEachOutcome(t *testing.T) {
+	v := approvalStatusVocabulary{}
+	cases := []struct {
+		name   string
+		status string
+		want   string
+	}{
+		{"rejected", modelapproval.StatusRejected, usagebudget.ApprovalRejected},
+		{"executed", modelapproval.StatusExecuted, usagebudget.ApprovalExecuted},
+		{"approved", modelapproval.StatusApproved, usagebudget.ApprovalApproved},
+		{"failed", modelapproval.StatusFailed, usagebudget.ApprovalFailed},
+	}
+	for _, c := range cases {
+		if got := v.BudgetOutcomeOf(c.status); got != c.want {
+			t.Errorf("%s: BudgetOutcomeOf(%q) = %q, want the budget package's %q — the evaluator would no longer recognise this outcome",
+				c.name, c.status, got, c.want)
+		}
+	}
+}
+
+// TestApprovalOutcomeVocabularyIsExactlyTheModels: the two spellings are
+// identical strings today, and that is load-bearing — the approvals table
+// is written by the approval usecase with the model's values and read
+// through this vocabulary. A status added to the model without a budget
+// counterpart must show up here, not surface as a block that never
+// resolves.
+func TestApprovalOutcomeVocabularyIsExactlyTheModels(t *testing.T) {
+	budget := map[string]bool{
+		usagebudget.ApprovalRejected: true,
+		usagebudget.ApprovalExecuted: true,
+		usagebudget.ApprovalApproved: true,
+		usagebudget.ApprovalFailed:   true,
+	}
+	model := map[string]bool{
+		modelapproval.StatusRejected: true,
+		modelapproval.StatusExecuted: true,
+		modelapproval.StatusApproved: true,
+		modelapproval.StatusFailed:   true,
+		// Pending is excluded on both sides: it is not an outcome.
+	}
+	for v := range budget {
+		if !model[v] {
+			t.Errorf("the budget package declares outcome %q, which model/approval does not have — the evaluator can never see it", v)
+		}
+	}
+	for v := range model {
+		if !budget[v] {
+			t.Errorf("model/approval declares outcome %q with no budget counterpart — a block decided this way stays pending forever", v)
+		}
+	}
+}
+
+// TestApprovalVocabularyKeepsAnUnknownStatus: a status this build does not
+// know is passed through untouched. Mapping it to a known outcome would
+// be a guess about what a human decided; passed through, it matches none
+// of the evaluator's cases and the block is reported as still pending.
+func TestApprovalVocabularyKeepsAnUnknownStatus(t *testing.T) {
+	v := approvalStatusVocabulary{}
+	for _, unknown := range []string{"escalated", "expired", "", "REJECTED"} {
+		if got := v.BudgetOutcomeOf(unknown); got != unknown {
+			t.Errorf("BudgetOutcomeOf(%q) = %q, want it passed through unchanged", unknown, got)
+		}
+		if v.IsPending(unknown) {
+			t.Errorf("IsPending(%q) = true; only the model's pending value is pending", unknown)
+		}
+	}
+	if !v.IsPending(modelapproval.StatusPending) {
+		t.Errorf("IsPending(%q) = false; a row still awaiting a human would be reported as a decided outcome", modelapproval.StatusPending)
+	}
+}
+
+// TestPendingIsNotAnOutcome: "pending" must not map to any of the four
+// outcomes, whatever IsPending says — the two are checked independently
+// so a regression in either is caught on its own.
+func TestPendingIsNotAnOutcome(t *testing.T) {
+	v := approvalStatusVocabulary{}
+	got := v.BudgetOutcomeOf(modelapproval.StatusPending)
+	for _, outcome := range []string{
+		usagebudget.ApprovalRejected, usagebudget.ApprovalExecuted,
+		usagebudget.ApprovalApproved, usagebudget.ApprovalFailed,
+	} {
+		if got == outcome {
+			t.Fatalf("pending mapped to %q: an unanswered proposal would be reconciled as decided", outcome)
+		}
+	}
+}
+
+// TestApprovalVocabularySatisfiesTheStoresPort: the structural fact the
+// store cannot check for itself.
+func TestApprovalVocabularySatisfiesTheStoresPort(t *testing.T) {
+	var _ manageraistore.ApprovalStatusVocabulary = approvalStatusVocabulary{}
 }

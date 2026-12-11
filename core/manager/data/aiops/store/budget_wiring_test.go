@@ -100,12 +100,42 @@ func wireBudgets(t *testing.T) *wiredBudgets {
 	w := &wiredBudgets{db: db, ledger: NewUsageRecordRepo(db), budgetDB: NewBudgetRepo(db)}
 	w.alerts = alert.NewUsecase(alertstore.NewRepo(db), nil)
 	w.approve = approval.NewUsecase(approvalstore.NewRepo(db), nil)
-	w.budgets, w.allow = NewBudgetService(db, nil)
-	// The three lines the integrator writes.
+	// The lines the integrator writes. The budget store reads approval
+	// statuses through a vocabulary the composition root supplies — it is a
+	// required argument of NewBudgetService, so it cannot be forgotten
+	// (see its note).
+	w.budgets, w.allow = NewBudgetService(db, testApprovalStatusVocabulary{}, nil)
 	w.budgets.SetAlertRecorder(w.alerts)
 	w.budgets.SetProposer(testBudgetProposer{uc: w.approve})
 	w.approve.RegisterExecutor(usagebudget.KindBlock, w.budgets.BlockExecutor())
 	return w
+}
+
+// testApprovalStatusVocabulary is the same shape as cmd/opskeeper's
+// approvalStatusVocabulary: it answers with model/approval's values and
+// translates them into the budget package's outcome names. A store package
+// cannot import the composition root; and without it the store reports no
+// decided approvals, which would silently turn the refusal-reconciliation
+// test below into a no-op.
+type testApprovalStatusVocabulary struct{}
+
+func (testApprovalStatusVocabulary) IsPending(status string) bool {
+	return status == approvalmodel.StatusPending
+}
+
+func (testApprovalStatusVocabulary) BudgetOutcomeOf(status string) string {
+	switch status {
+	case approvalmodel.StatusRejected:
+		return usagebudget.ApprovalRejected
+	case approvalmodel.StatusExecuted:
+		return usagebudget.ApprovalExecuted
+	case approvalmodel.StatusApproved:
+		return usagebudget.ApprovalApproved
+	case approvalmodel.StatusFailed:
+		return usagebudget.ApprovalFailed
+	default:
+		return status
+	}
 }
 
 func seedBudget(t *testing.T, w *wiredBudgets, b *model.AIBudget) *model.AIBudget {

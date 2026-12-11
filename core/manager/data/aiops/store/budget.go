@@ -12,7 +12,6 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
-	approvalmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
 // budget.go — gorm persistence for ai_budgets (ai-observability D6 /
@@ -20,11 +19,48 @@ import (
 // biz/aiops/usagebudget, never here. Satisfies both usagebudget.Repo and
 // the server's BudgetService.
 
+// ApprovalStatusVocabulary is how this store names the approval row's
+// status values without importing model/approval.
+//
+// It is the read half of the composition-root adapter, next to
+// cmd/opskeeper/budget_proposer.go (the write half). This file lives under
+// data/aiops, and the domain gate names a file's domain by the segment
+// after its layer directory — so THIS FILE IS IN THE aiops DOMAIN, and
+// importing model/approval here is an aiops -> approval edge. That edge was
+// removed on purpose (decision 284). An earlier version of this slice
+// argued "data -> approval is a declared edge"; the gate's own -seams
+// output showed the file filed under aiops, not data.
+//
+// So the store states what it needs — "is this row still pending" and
+// "what is this status in the budget's vocabulary" — and the composition
+// root answers with model/approval's values.
+type ApprovalStatusVocabulary interface {
+	// IsPending reports whether a row's status means "awaiting a human".
+	IsPending(status string) bool
+	// BudgetOutcomeOf translates a decided row's status into the budget
+	// package's outcome vocabulary. An unrecognized status is returned
+	// unchanged.
+	BudgetOutcomeOf(status string) string
+}
+
 // BudgetRepo is the gorm-backed budget store. Concurrency-safe.
-type BudgetRepo struct{ db *gorm.DB }
+type BudgetRepo struct {
+	db *gorm.DB
+	// approvals is how the store reads the approvals table's status
+	// column. Optional: nil, DecidedBlockApprovals reports no decided
+	// approvals, which leaves every pending block pending — the evaluator
+	// then logs it as still awaiting an answer, and the alert-action
+	// budgets on the same pass still run.
+	approvals ApprovalStatusVocabulary
+}
 
 // NewBudgetRepo builds the repo around an opened *gorm.DB.
 func NewBudgetRepo(db *gorm.DB) *BudgetRepo { return &BudgetRepo{db: db} }
+
+// SetApprovalStatusVocabulary wires how the store reads approval statuses.
+// The composition root calls it with the model/approval-backed
+// implementation; tests may leave it nil.
+func (r *BudgetRepo) SetApprovalStatusVocabulary(v ApprovalStatusVocabulary) { r.approvals = v }
 
 var (
 	_ usagebudget.Repo = (*BudgetRepo)(nil)
@@ -207,52 +243,41 @@ func (r *BudgetRepo) updateInWindow(ctx context.Context, id uint64, windowStart 
 	return nil
 }
 
-// budgetApprovalOutcome maps an approval row's status onto the budget
-// package's outcome vocabulary. The two spellings are identical today;
-// the mapping exists so that stays a checked fact instead of an
-// assumption — see TestBudgetApprovalOutcomesMatchTheApprovalModel.
-func budgetApprovalOutcome(status string) string {
-	switch status {
-	case approvalmodel.StatusRejected:
-		return usagebudget.ApprovalRejected
-	case approvalmodel.StatusExecuted:
-		return usagebudget.ApprovalExecuted
-	case approvalmodel.StatusApproved:
-		return usagebudget.ApprovalApproved
-	case approvalmodel.StatusFailed:
-		return usagebudget.ApprovalFailed
-	default:
-		return status
-	}
-}
-
 // DecidedBlockApprovals reads the approvals table for decided
 // ai_budget_block rows. The join lives here and not in the usecase: the
 // evaluator must learn that a human REJECTED a cut (so it stops asking
 // and reports the state honestly), and approval.Usecase.Reject runs no
 // executor — there is no hook to hang that on.
 func (r *BudgetRepo) DecidedBlockApprovals(ctx context.Context) (map[string]string, error) {
+	if r == nil || r.approvals == nil {
+		// Unwired: the store cannot tell which statuses are decided, so it
+		// claims none rather than guessing from a vocabulary it must not
+		// name. Every pending block stays pending — see the field comment.
+		return map[string]string{}, nil
+	}
+	// The status column is filtered and translated through the wired
+	// vocabulary: this store does not know the approval model's spellings.
 	var rows []struct {
 		ID     string
 		Status string
 	}
 	err := r.db.WithContext(ctx).Table("approvals").
-		Select("id, status").Where("kind = ? AND status <> ?", usagebudget.KindBlock, approvalmodel.StatusPending).
+		Select("id, status").Where("kind = ?", usagebudget.KindBlock).
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(rows))
 	for _, row := range rows {
-		// The row's status is translated into the budget package's own
-		// outcome vocabulary here. This is the one layer allowed to name
-		// model/approval on this path: data -> approval is a declared
-		// domain edge, and aiops -> approval is not (decision 284). An
-		// unrecognized status is kept as-is rather than dropped or
+		if r.approvals.IsPending(row.Status) {
+			// Not an outcome: the human has not answered yet.
+			continue
+		}
+		// An unrecognized status is kept as-is rather than dropped or
 		// coerced — the evaluator then matches none of its cases and the
 		// block stays pending, which is the honest report for an outcome
 		// this build does not understand.
-		out[row.ID] = budgetApprovalOutcome(row.Status)
+		out[row.ID] = r.approvals.BudgetOutcomeOf(row.Status)
 	}
 	return out, nil
 }
@@ -261,7 +286,7 @@ func (r *BudgetRepo) DecidedBlockApprovals(ctx context.Context) (map[string]stri
 // root: the evaluator, its repo and the ledger read around one *gorm.DB,
 // so main.go binds the whole budget slice with
 //
-//	budgetSvc, budgetAllow := store.NewBudgetService(db, log)
+//	budgetSvc, budgetAllow := store.NewBudgetService(db, approvalStatusVocabulary{}, log)
 //	aiopsHandler.SetBudgetService(budgetSvc)
 //	aiopsHandler.RegisterBudgets(protected)
 //	approvalUC.RegisterExecutor(usagebudget.KindBlock, budgetSvc.BlockExecutor())
@@ -273,16 +298,33 @@ func (r *BudgetRepo) DecidedBlockApprovals(ctx context.Context) (map[string]stri
 //	budgetSvc.SetAlertRecorder(alertUC)     // alert action -> alert loop
 //	budgetSvc.SetProposer(newBudgetProposer(approvalUC)) // block action -> approval inbox
 //
+// approvals is how the budget store reads the approvals table's status
+// column. It is a required parameter and not a setter: the repo is built
+// in here, so a setter on it would be one the composition root could
+// forget to call — and a forgotten vocabulary does not fail loudly, it
+// makes the store report no decided approvals, which turns "a human
+// refused the cut, restore the scope" into a no-op that looks healthy.
+// A nil vocabulary yields a nil usecase, so the omission is a nil
+// pointer at the first use rather than a block that never lifts.
+// approvalStatusVocabulary (cmd/opskeeper/budget_proposer.go) is the
+// production implementation; see ApprovalStatusVocabulary for why the store
+// cannot name model/approval itself.
+//
 // The alert side takes the usecase directly: *alert.Usecase satisfies
 // AlertRecorder structurally, and aiops -> alert is a declared domain
 // edge. The approval side must not do the same — aiops -> approval was
 // removed on purpose (decision 284) — so it goes through the adapter at
-// the composition root (cmd/opskeeper/budget_proposer.go), which is where
-// the Kind / Source / RiskClass a block declares are applied.
+// the composition root, which is where the Kind / Source / RiskClass a
+// block declares are applied.
 //
 // The second return is the narrow gate the integrator calls before an AI
 // call: usagebudget.AllowFunc (usagebudget.Usecase.Allow).
-func NewBudgetService(db *gorm.DB, log *slog.Logger) (*usagebudget.Usecase, usagebudget.AllowFunc) {
-	u := usagebudget.NewUsecase(NewBudgetRepo(db), NewUsageRecordRepo(db), log)
+func NewBudgetService(db *gorm.DB, approvals ApprovalStatusVocabulary, log *slog.Logger) (*usagebudget.Usecase, usagebudget.AllowFunc) {
+	if approvals == nil {
+		return nil, nil
+	}
+	repo := NewBudgetRepo(db)
+	repo.SetApprovalStatusVocabulary(approvals)
+	u := usagebudget.NewUsecase(repo, NewUsageRecordRepo(db), log)
 	return u, u.AllowFunc()
 }
