@@ -44,6 +44,10 @@ import (
 // cost_computed_usd is calculated against at write time. Same table, same
 // reason. See model.PriceTable for the unit convention.
 //
+// ai_budgets (ai-observability D6 / tasks 4.3-4.5) is the spending-ceiling
+// table the budget evaluator reads against the ledger. See model.AIBudget
+// for why windows are UTC and which columns are the evaluator's.
+//
 // Per-call audit columns (ai-session-audit D1: cache_read_tokens,
 // cache_write_tokens, reported_total_tokens, cost_usd, duration_ms,
 // request_id) ride the same AutoMigrate on model.Message. Adding
@@ -66,5 +70,10 @@ func Migrate(db *gorm.DB) error {
 		// diffs against to detect transitions. See model.ProviderHealthState
 		// for why a table beats a settings key.
 		&model.ProviderHealthState{},
+		// ai_budgets (ai-observability D6 / tasks 4.3-4.5) — scope × period
+		// × token/cost ceiling × action. Same table, same reason: its only
+		// reader is the evaluator that aggregates ai_usage_records. See
+		// model.AIBudget.
+		&model.AIBudget{},
 	)
 }

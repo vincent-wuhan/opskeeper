@@ -128,6 +128,13 @@ type Handler struct {
 	// Wired by SetPriceService rather than auto-detected: the usecase is
 	// its own biz object, not a method set of the AIOpsService.
 	priceSvc PriceTableService
+	// budgetSvc is the ai_budgets management surface (see budget.go /
+	// BudgetService). nil = the /v1/aiops/budgets routes answer 501.
+	budgetSvc BudgetService
+	// budgetMeasurer annotates the budget list with each row's current
+	// window usage (see BudgetMeasurer). Optional: nil lists budgets with
+	// no `usage` field, which the console renders as an absent progress bar.
+	budgetMeasurer BudgetMeasurer
 	// sessionStatsSvc is the session/provider query surface (see
 	// provider_query.go / SessionStatsService). nil = the usage/sessions
 	// and providers routes answer 501.

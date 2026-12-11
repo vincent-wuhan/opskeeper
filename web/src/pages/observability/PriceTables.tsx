@@ -326,6 +326,9 @@ export default function PriceTablesPage() {
             <Link to="/admin/observability/providers" className="hover:text-zinc-300">
               {tr('供应商观测', 'Provider observability')}
             </Link>
+            <Link to="/admin/observability/budgets" className="hover:text-zinc-300">
+              {tr('预算管理', 'Budgets')}
+            </Link>
           </span>
         }
         title={tr('价目管理', 'Price tables')}

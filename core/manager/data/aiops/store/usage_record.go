@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 )
@@ -240,4 +243,74 @@ func (r *UsageRecordRepo) UpsertProviderHealthState(ctx context.Context, st *mod
 		ON CONFLICT (provider_id) DO UPDATE SET
 			state = excluded.state, since = excluded.since, updated_at = excluded.updated_at`,
 		st.ProviderID, st.State, st.Since, now).Error
+}
+
+// ---------- read side (ai-observability tasks 4.4 / 4.5: budgets) ----------
+
+// ScopeUsage is usagebudget.ScopeUsage; the evaluator's ledger read is
+// declared there and folded here, so the interface and its only
+// implementation cannot drift apart.
+type ScopeUsage = usagebudget.ScopeUsage
+
+// ScopeUsage aggregates the ledger for one scope over the half-open
+// window [from, to). scopeType is one of model.BudgetScope* and scopeID
+// the id as the ledger column stores it; both are bound as parameters,
+// never interpolated into SQL.
+//
+// "team" is not a ledger column — it answers zero usage (see
+// model/aiops/budget.go).
+func (r *UsageRecordRepo) ScopeUsage(ctx context.Context, scopeType, scopeID string, from, to time.Time) (ScopeUsage, error) {
+	if scopeID == "" || scopeType == model.BudgetScopeTeam {
+		return ScopeUsage{}, nil
+	}
+	col, ok := budgetScopeColumn(scopeType)
+	if !ok {
+		return ScopeUsage{}, fmt.Errorf("%w: unknown budget scope type %q", errs.ErrInvalid, scopeType)
+	}
+	var row struct {
+		Tokens      int64
+		CostUSD     float64
+		CostUnknown int64
+	}
+	err := r.db.WithContext(ctx).Table("ai_usage_records").
+		Select(`COALESCE(SUM(input_tokens + output_tokens +
+			COALESCE(cache_read_tokens, 0) + COALESCE(cache_write_tokens, 0) +
+			COALESCE(reasoning_tokens, 0)), 0) AS tokens,
+			COALESCE(SUM(COALESCE(cost_reported_usd, cost_computed_usd)), 0) AS cost_usd,
+			SUM(CASE WHEN cost_reported_usd IS NULL AND cost_computed_usd IS NULL THEN 1 ELSE 0 END) AS cost_unknown`).
+		Where("ts >= ? AND ts < ? AND "+col+" = ?", from, to, scopeID).
+		Scan(&row).Error
+	if err != nil {
+		return ScopeUsage{}, err
+	}
+	// COUNT(*) is taken separately: folding it into the aggregate above
+	// would make the no-rows case indistinguishable from one row with no
+	// cost, and the two are different answers to a cost budget.
+	var n int64
+	if err := r.db.WithContext(ctx).Table("ai_usage_records").
+		Where("ts >= ? AND ts < ? AND "+col+" = ?", from, to, scopeID).
+		Count(&n).Error; err != nil {
+		return ScopeUsage{}, err
+	}
+	return ScopeUsage{
+		Tokens:    row.Tokens,
+		CostUSD:   row.CostUSD,
+		CostKnown: n > 0 && row.CostUnknown < n,
+	}, nil
+}
+
+// budgetScopeColumn maps a budget scope to the ledger column it selects
+// on. It is the only place the two vocabularies are joined.
+func budgetScopeColumn(scopeType string) (string, bool) {
+	switch scopeType {
+	case model.BudgetScopeUser:
+		return "user_id", true
+	case model.BudgetScopeTask:
+		return "task_id", true
+	case model.BudgetScopeIncident:
+		return "incident_id", true
+	case model.BudgetScopeConsumer:
+		return "consumer_key", true
+	}
+	return "", false
 }

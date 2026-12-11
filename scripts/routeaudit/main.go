@@ -465,6 +465,13 @@ var Verdicts = []Verdict{
 	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices", Handler: "h.priceCreate"},
 	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices/{id}", Handler: "h.priceUpdate"},
 	{File: "core/manager/server/aiops/price.go", Route: "/v1/aiops/prices/{id}", Handler: "h.priceDelete"},
+	// Budget administration (ai-observability task 4.3). Each of the three
+	// writes stages one ai_budget_change row through auditBudget →
+	// SetAuditEvent, so Backlog is empty: a budget is what can cut a
+	// scope's AI flow, and who changed it is the first question asked.
+	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets", Handler: "h.budgetCreate"},
+	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets/{id}", Handler: "h.budgetUpdate"},
+	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets/{id}", Handler: "h.budgetDelete"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/promote", Handler: "h.promoteCrystallized"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/release", Handler: "h.releaseCrystallized"},
 	{File: "core/manager/server/approval/http.go", Route: "/v1/approvals/{id}/approve", Handler: "h.approve"},

@@ -25,8 +25,8 @@
 
 ## 4. 成本治理
 
-- [ ] 4.1 `ai_price_tables` 表 + 管理界面（provider/model/币种/各类 token 单价/费率窗口/生效区间）
-- [ ] 4.2 写入时价目快照计算 cost_computed_usd；展示与聚合取 reported 优先、computed 回退并标记来源
+- [x] 4.1 `ai_price_tables` 表 + 管理界面（provider/model/币种/各类 token 单价/费率窗口/生效区间）
+- [x] 4.2 写入时价目快照计算 cost_computed_usd；展示与聚合取 reported 优先、computed 回退并标记来源
 - [ ] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）
 - [ ] 4.4 预算超限 alert 动作接入现有告警闭环
 - [ ] 4.5 预算 block 动作生成 proposal 走 HITL 审批

@@ -85,6 +85,8 @@ const SessionsObservabilityPage = lazy(() => import('@/pages/observability/Sessi
 const ProviderObservabilityPage = lazy(() => import('@/pages/observability/ProviderObservability'));
 // 价目管理（task 4.1）：provider/model 的 token 单价、折扣与生效区间。
 const PriceTablesPage = lazy(() => import('@/pages/observability/PriceTables'));
+// 预算管理（task 4.3）：scope × 周期的 token / 成本上限。
+const BudgetsPage = lazy(() => import('@/pages/observability/Budgets'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
@@ -227,6 +229,7 @@ export default function App() {
           <Route path="observability" element={<SessionsObservabilityPage />} />
           <Route path="observability/providers" element={<ProviderObservabilityPage />} />
           <Route path="observability/prices" element={<PriceTablesPage />} />
+          <Route path="observability/budgets" element={<BudgetsPage />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="orgs" element={<AdminOrgs />} />
           <Route path="audit" element={<AdminAuditLog />} />
