@@ -10,9 +10,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/notify"
-	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/alert"
-	"github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 	approvalmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
@@ -278,8 +276,11 @@ func (u *Usecase) proposeBlock(ctx context.Context, b *model.AIBudget, start, en
 	if !won {
 		return false, "", nil
 	}
-	a, err := u.approve.Propose(ctx, approval.ProposeInput{
-		Kind:  KindBlock,
+	// What a budget block IS — its Kind, Source, RiskClass and BlastRadius
+	// — stays this package's vocabulary (the consts above) and is applied by
+	// the composition-root adapter. Only what THIS proposal says travels
+	// here: the card text, the window payload, and the scope it reaches.
+	a, err := u.approve.Propose(ctx, ProposalRequest{
 		Title: fmt.Sprintf("Cut AI spend for %s/%s (%s)", b.ScopeType, b.ScopeID, b.Period),
 		// The scope, not the row's name: the name is optional and a
 		// human decision should not turn on whether an admin typed one.
@@ -290,11 +291,7 @@ func (u *Usecase) proposeBlock(ctx context.Context, b *model.AIBudget, start, en
 			WindowStart: start, WindowEnd: end, Tokens: res.Tokens,
 			TokenLimit: res.TokenLimit, CostUSD: res.CostUSD, CostLimitUSD: res.CostLimitUSD,
 		},
-		Source:      SourceSystem,
-		ProposedBy:  0,
-		RiskClass:   string(domain.ClassDestructive),
-		BlastRadius: BlastRadiusTenantWide,
-		Target:      b.ScopeID,
+		ScopeID: b.ScopeID,
 	})
 	if err != nil {
 		if relErr := u.repo.ResetState(ctx, b.ID); relErr != nil {

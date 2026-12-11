@@ -244,7 +244,14 @@ func (r *BudgetRepo) DecidedBlockApprovals(ctx context.Context) (map[string]stri
 // reason approval.Usecase.OnPayloadChanged is a setter):
 //
 //	budgetSvc.SetAlertRecorder(alertUC)     // alert action -> alert loop
-//	budgetSvc.SetProposer(approvalUC)       // block action -> approval inbox
+//	budgetSvc.SetProposer(newBudgetProposer(approvalUC)) // block action -> approval inbox
+//
+// The alert side takes the usecase directly: *alert.Usecase satisfies
+// AlertRecorder structurally, and aiops -> alert is a declared domain
+// edge. The approval side must not do the same — aiops -> approval was
+// removed on purpose (decision 284) — so it goes through the adapter at
+// the composition root (cmd/opskeeper/budget_proposer.go), which is where
+// the Kind / Source / RiskClass a block declares are applied.
 //
 // The second return is the narrow gate the integrator calls before an AI
 // call: usagebudget.AllowFunc (usagebudget.Usecase.Allow).

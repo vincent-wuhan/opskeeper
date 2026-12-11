@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	glog "gorm.io/gorm/logger"
 
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/alert"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
@@ -30,6 +31,45 @@ import (
 // the production types, and that the two behaviours the design promises
 // actually hold end to end: one incident per budget per window, and a
 // block that only a human signature puts in force.
+//
+// The Proposer is the one place this file does not hand main.go's exact
+// object to the evaluator. aiops does not import approval (decision 284),
+// so *approval.Usecase does not satisfy usagebudget.Proposer directly;
+// cmd/opskeeper/budget_proposer.go is the adapter main.go uses, and
+// testBudgetProposer below is its same shape — it applies the same five
+// declarations from the same constants. The real approval usecase is still
+// behind it, so Sign and the registered executor run for real here. That
+// the two adapters agree is checked from the composition root's side by
+// cmd/opskeeper/budget_proposer_test.go.
+
+// testBudgetProposer applies a budget block's five declarations onto the
+// real approval usecase. Same shape as cmd/opskeeper's budgetProposer:
+// Kind, Source, RiskClass and BlastRadius come from the usagebudget
+// constants, Target from the request's scope. It exists because a store
+// package cannot import the composition root, and because the alternative
+// — handing *approval.Usecase straight to SetProposer — is the domain
+// edge this slice had to remove.
+type testBudgetProposer struct {
+	uc *approval.Usecase
+}
+
+func (p testBudgetProposer) Propose(ctx context.Context, in usagebudget.ProposalRequest) (*usagebudget.Proposal, error) {
+	row, err := p.uc.Propose(ctx, approval.ProposeInput{
+		Kind:        usagebudget.KindBlock,
+		Title:       in.Title,
+		Summary:     in.Summary,
+		Payload:     in.Payload,
+		Source:      usagebudget.SourceSystem,
+		ProposedBy:  0,
+		RiskClass:   string(domain.ClassDestructive),
+		BlastRadius: usagebudget.BlastRadiusTenantWide,
+		Target:      in.ScopeID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &usagebudget.Proposal{ID: row.ID}, nil
+}
 
 // wiredBudgets assembles what main.go assembles, on sqlite.
 type wiredBudgets struct {
@@ -63,7 +103,7 @@ func wireBudgets(t *testing.T) *wiredBudgets {
 	w.budgets, w.allow = NewBudgetService(db, nil)
 	// The three lines the integrator writes.
 	w.budgets.SetAlertRecorder(w.alerts)
-	w.budgets.SetProposer(w.approve)
+	w.budgets.SetProposer(testBudgetProposer{uc: w.approve})
 	w.approve.RegisterExecutor(usagebudget.KindBlock, w.budgets.BlockExecutor())
 	return w
 }

@@ -116,28 +116,25 @@ func TestBlockAction_ProposesOncePerWindow(t *testing.T) {
 	in := pr.proposals[0]
 	start, end := PeriodStart("daily", evalNow)
 
-	if in.Kind != KindBlock || KindBlock != "ai_budget_block" {
-		t.Errorf("kind = %q, want ai_budget_block", in.Kind)
+	// What the request carries. The Kind / Source / RiskClass /
+	// BlastRadius a budget block declares are applied by the
+	// composition-root adapter (cmd/opskeeper), not by this package —
+	// aiops does not import approval (decision 284) — and they are
+	// asserted where they are set. Here the names of those declarations
+	// are pinned so the adapter cannot be wired to a value that drifted.
+	if KindBlock != "ai_budget_block" {
+		t.Errorf("KindBlock = %q, want ai_budget_block", KindBlock)
 	}
-	if in.Source != "system" {
-		t.Errorf("source = %q, want system", in.Source)
+	if SourceSystem != "system" || BlastRadiusTenantWide != "tenant_wide" {
+		t.Errorf("block declares source %q / blast radius %q; the adapter applies these verbatim",
+			SourceSystem, BlastRadiusTenantWide)
 	}
-	if in.RiskClass != "destructive" {
-		t.Errorf("risk class = %q, want destructive", in.RiskClass)
+	if in.ScopeID != "7" {
+		t.Errorf("scope id = %q, want the scope id — the escalation looks its label up by this", in.ScopeID)
 	}
-	if in.BlastRadius != "tenant_wide" {
-		t.Errorf("blast radius = %q, want tenant_wide", in.BlastRadius)
-	}
-	if in.ProposedBy != 0 {
-		t.Errorf("proposed_by = %d, want 0 (system)", in.ProposedBy)
-	}
-	if in.Target != "7" {
-		t.Errorf("target = %q, want the scope id", in.Target)
-	}
-	p, ok := in.Payload.(BlockPayload)
-	if !ok {
-		t.Fatalf("payload type %T", in.Payload)
-	}
+	// Payload is a concrete BlockPayload on the request, so a wrong type
+	// is a compile error rather than a runtime one.
+	p := in.Payload
 	if p.BudgetID != 1 || !p.WindowStart.Equal(start) || !p.WindowEnd.Equal(end) || p.Tokens != 150 {
 		t.Errorf("payload = %+v", p)
 	}
@@ -169,7 +166,7 @@ func TestBlockAction_NewWindowAsksAgain(t *testing.T) {
 		t.Fatalf("proposals = %d, want 2 (one per window)", len(pr.proposals))
 	}
 	start, _ := PeriodStart("daily", next)
-	if p := pr.proposals[1].Payload.(BlockPayload); !p.WindowStart.Equal(start) {
+	if p := pr.proposals[1].Payload; !p.WindowStart.Equal(start) {
 		t.Errorf("second proposal is for %s, want %s", p.WindowStart, start)
 	}
 	if repo.row(1).BlockState != model.BudgetBlockPending {

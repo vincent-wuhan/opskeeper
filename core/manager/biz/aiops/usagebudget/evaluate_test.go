@@ -8,9 +8,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/alert"
-	"github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
-	approvalmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
 // ---- fakes ----
@@ -198,16 +196,16 @@ func (f *fakeAlerts) RecordFiring(_ context.Context, in alert.FiringInput) (*ale
 }
 
 type fakeProposer struct {
-	proposals []approval.ProposeInput
+	proposals []ProposalRequest
 	err       error
 }
 
-func (f *fakeProposer) Propose(_ context.Context, in approval.ProposeInput) (*approvalmodel.Approval, error) {
+func (f *fakeProposer) Propose(_ context.Context, in ProposalRequest) (*Proposal, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	f.proposals = append(f.proposals, in)
-	return &approvalmodel.Approval{ID: "apr-" + in.Title[:3] + time.Now().Format("150405.000000000"), Status: approvalmodel.StatusPending}, nil
+	return &Proposal{ID: "apr-" + in.Title[:3] + time.Now().Format("150405.000000000")}, nil
 }
 
 func i64(v int64) *int64        { return &v }
