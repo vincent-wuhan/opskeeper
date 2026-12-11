@@ -34,8 +34,11 @@
 # 预期是「更贵」——多三个域进 core，它们各自还有别的出边。结果是**更便宜**：
 #
 #   候选                              组内 import   跨组 import   切断的硬约束
-#   docs/manager-split.proposed 50 6 0 / 0
-#   docs/manager-split.constrained 57 4 0 / 0
+#   docs/manager-split.proposed 53 6 0 / 0
+#   docs/manager-split.constrained 60 4 0 / 0
+#
+# ai-observability 预算切片重取了这两行：aiops 域多了 3 条组内 import
+# （biz/aiops/usagebudget），组内 50 → 53、57 → 60；跨组与切断的硬约束不变。
 #
 # 机制不难理解，但方向值得写清楚，因为它是本文件存在的全部理由：
 # 那三个域不是跨组边的**消费者**，是**生产者**。它们在 apps，而它们依赖的东西
