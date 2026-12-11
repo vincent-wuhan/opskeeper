@@ -109,6 +109,7 @@ func (uc *Usecase) verifyHypotheses(ctx context.Context, incident *alertmodel.In
 	if uc.summarizer != nil {
 		cctx, cancel := context.WithTimeout(ctx, uc.cfg.SummarizerTimeout)
 		defer cancel()
+		cctx = stampUsageIdentity(cctx, incident.ID, UsageRoleHypothesisVerifier)
 		reply, err := uc.summarizer.Complete(cctx, pigmodel.Request{
 			Selection: domain.ModelSelection{
 				Provider: domain.ProviderID(uc.cfg.SummarizerProvider),

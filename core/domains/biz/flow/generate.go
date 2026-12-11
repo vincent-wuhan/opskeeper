@@ -10,6 +10,24 @@ import (
 	"strings"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/domain"
+)
+
+// The agent roles flow's two model call sites stamp on their usage
+// identity (change ai-usage-identity): what the ledger stores in
+// agent_role, and what tells design-time generation apart from in-flow
+// inference in a cost breakdown.
+//
+// Flow stamps the role and nothing else. Neither call site has an incident
+// or a session it can state without guessing — see usage_identity_test.go.
+const (
+	// UsageAgentRoleGenerate is natural-language → flow graph: an
+	// administrator describing a workflow. Design-time work, attributed to
+	// no incident.
+	UsageAgentRoleGenerate = "flow_generate"
+	// UsageAgentRoleLLMNode is an llm node's inference inside a running
+	// flow.
+	UsageAgentRoleLLMNode = "flow_llm_node"
 )
 
 // GenLLM is the one-shot completion seam used for generation (reuses the same
@@ -33,6 +51,8 @@ func (u *Usecase) GenerateGraph(ctx context.Context, prompt string) (CreateInput
 	if prompt == "" {
 		return CreateInput{}, fmt.Errorf("%w: prompt required", errs.ErrInvalid)
 	}
+	// The narrow stamp: sets the role, keeps any identity the caller stated.
+	ctx = domain.WithUsageAgentRole(ctx, UsageAgentRoleGenerate)
 	out, err := u.llm.RunLLM(ctx, genSystemPrompt(u.ListTools()), prompt)
 	if err != nil {
 		return CreateInput{}, err

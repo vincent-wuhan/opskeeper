@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
@@ -229,6 +230,15 @@ func defaultCost(_ string, tokensIn, tokensOut int) float64 {
 // once, contract violation → ErrSchemaInvalid, everything else
 // propagates wrapped".
 func (c *llmCaller) Call(ctx context.Context, in CallInput) (CallOutput, error) {
+	// Stamp the phase as the usage identity's agent role. The ledger
+	// decorator reads the identity off the context and nowhere else
+	// (change ai-usage-identity): without this, every loop model call is
+	// written with no role, and "which phase is expensive" is not a
+	// question the ledger can answer. This is the narrow stamp — it sets
+	// one field and keeps the incident id the orchestrator put there.
+	// It is done here and not at each call site because only the caller
+	// knows the phase, and it knows it for all of them at once.
+	ctx = domain.WithUsageAgentRole(ctx, string(in.Phase))
 	// Compile OutputSchema once so a malformed schema does not pay the
 	// parse cost on every retry. Schema parse failure is a programmer
 	// error: wrap ErrSchemaUnparseable (NOT ErrSchemaInvalid) so

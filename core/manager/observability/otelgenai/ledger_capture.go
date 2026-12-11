@@ -19,8 +19,71 @@ import (
 )
 
 // ledgerSourceChat is the fallback source when the constructor was not
-// told which path it fronts.
+// told which path it fronts, and the source written when a call's agent
+// role names no known path.
 const ledgerSourceChat = "chat"
+
+// The two sources a call's agent role can establish (change
+// ai-usage-identity, group A.5). Spelled here rather than imported from
+// model/aiops: the decorator is a shared observability package and must
+// not depend on the ledger's tables, and TestLedgerSourceIsAlwaysAValue-
+// TheColumnAccepts holds these to the column's own CHECK list.
+const (
+	ledgerSourceInvestigator = "investigator"
+	ledgerSourceLoop         = "loop"
+)
+
+// sourceFor decides which producing path one call is filed under.
+//
+// The decorator used to carry a single source for its whole life, chosen
+// at the composition root, on the assumption that the root builds one
+// client per path. It builds one and hands it to every path, so with that
+// design all loop, investigator and flow usage was written as "chat". Now
+// the call decides: the agent role a call site stamps on the context says
+// which path it is, and the same decorator serves all of them.
+//
+// The rule is a prefix match on the role, because a path has several
+// roles inside it: the investigator path stamps "investigator" for the
+// spawned investigator and "investigator_hypothesis_verifier" /
+// "investigator_report_extractor" for the model calls around it, and all
+// three are the investigator's spend. The loop stamps each phase's name.
+//
+// A role that names no known path — a chat persona, a flow node, a caller
+// this build has not met — falls back to the default, on purpose.
+// ai_usage_records.source is CHECK-constrained to four values and rows go
+// in by batch, so a value outside that list would fail the whole INSERT
+// and the ledger would silently under-report. A mislabel loses truth about
+// one column; a rejected batch loses the rows. Filing flow correctly needs
+// the constraint widened, which is a migration tracked in the
+// ai-usage-identity change (task A.7).
+func sourceFor(role, fallback string) string {
+	switch {
+	case strings.HasPrefix(role, "investigator"):
+		return ledgerSourceInvestigator
+	case isLoopPhaseRole(role):
+		return ledgerSourceLoop
+	default:
+		return fallback
+	}
+}
+
+// loopPhaseRoles is the closed set of names the loop stamps as agent
+// roles: its phases. It is matched exactly and not by prefix because the
+// phase names are ordinary words — "detected", "approved" — and a prefix
+// rule on those would claim any caller that happened to be named like one.
+var loopPhaseRoles = map[string]bool{
+	"detected":     true,
+	"correlated":   true,
+	"investigated": true,
+	"critiqued":    true,
+	"approved":     true,
+	"recovered":    true,
+	"postmortem":   true,
+	"failed":       true,
+	"aborted":      true,
+}
+
+func isLoopPhaseRole(role string) bool { return loopPhaseRoles[role] }
 
 // ledgerAttempt is what one settled Complete call knows about itself. It
 // is a struct rather than a parameter list because every field is already
@@ -59,7 +122,14 @@ func (c *Client) captureLedger(ctx context.Context, a ledgerAttempt) {
 	if c == nil || c.ledger == nil {
 		return
 	}
-	c.ledger.Capture(ctx, a.toRecord(ctx, c.source))
+	c.ledger.Capture(ctx, a.toRecord(ctx, a.source(ctx, c.source)))
+}
+
+// source is the producing path this attempt is filed under: the call's
+// own agent role when it names one, the decorator's default otherwise. See
+// sourceFor.
+func (a ledgerAttempt) source(ctx context.Context, fallback string) string {
+	return sourceFor(domain.UsageIdentityFromContext(ctx).AgentRole, fallback)
 }
 
 // toRecord maps a settled attempt onto the ledger's vocabulary. Identity

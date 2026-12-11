@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 	managerprom "github.com/vincent-wuhan/opskeeper/core/floor/prom"
 	alertmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/alert"
 )
@@ -264,6 +265,53 @@ type Usecase struct {
 	// non-blocking — over-cap callers mark the row skipped instead of
 	// queueing.
 	sem chan struct{}
+}
+
+// The agent roles this package's two model calls stamp on their usage
+// identity (change ai-usage-identity): what the ledger stores in agent_role.
+//
+// Neither is Config.AgentName. That is the persona the spawned investigator
+// runs as; these two calls are the verification and the report extraction
+// that run around it, and recording them under the persona's name would
+// bill the investigator for work it did not do.
+const (
+	// UsageRoleHypothesisVerifier is verifyHypotheses: the reverse check
+	// that synthesises the parallel hypotheses into one root cause.
+	UsageRoleHypothesisVerifier = "investigator_hypothesis_verifier"
+	// UsageRoleReportExtractor is extractStructured: the structured report
+	// built from the investigator's final answer.
+	UsageRoleReportExtractor = "investigator_report_extractor"
+)
+
+// stampUsageIdentity attributes a model call to the incident under
+// investigation, under the role of the call site.
+//
+// The ledger decorator reads the identity off the call's context and
+// nowhere else. Both call sites hold the incident the whole time, and
+// until this existed neither passed it on, so both were written with no
+// incident and no role.
+//
+// It sets the incident and the role and keeps whatever else the context
+// already states (a user id an outer scope put there). The incident id is
+// decimal — the alert domain's own spelling, the same string the loop
+// stamps for an alert-entry run, so every path aggregates under one
+// incident. SessionID is left alone: a spawned investigator may have an
+// audit session an outer scope stated, and it is not this function's to
+// erase.
+//
+// core/domain is used directly rather than the aiops/basetool re-export:
+// alert -> aiops is not a declared domain edge, and core/domain belongs to
+// no domain.
+func stampUsageIdentity(ctx context.Context, incidentID uint64, role string) context.Context {
+	// Two narrow stamps, not one WithUsageIdentity: the wide form replaces
+	// the whole identity and would erase a user or session id an outer
+	// scope stated. Each narrow stamp sets one field and keeps the rest.
+	//
+	// A zero id stamps no incident — zero is "no incident", not incident 0.
+	if incidentID != 0 {
+		ctx = domain.WithUsageIncident(ctx, strconv.FormatUint(incidentID, 10))
+	}
+	return domain.WithUsageAgentRole(ctx, role)
 }
 
 // NewUsecase wires the orchestrator. spawner may be nil — when nil,
