@@ -25,6 +25,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   Building2,
+  Gauge,
   Loader2,
   Package,
   ScrollText,
@@ -73,6 +74,7 @@ function observabilityChildren() {
     { to: 'observability/providers', icon: Activity, label: tr('供应商观测', 'Provider observability') },
     // admin-only（含成本口径），靠上面的 observabilityExpanded 过滤。
     { to: 'observability/prices', icon: Coins, label: tr('价目管理', 'Price tables') },
+    { to: 'observability/budgets', icon: Gauge, label: tr('预算管理', 'Budgets') },
   ];
 }
 
@@ -83,7 +85,7 @@ export default function AdminLayout() {
   );
   const { pathname } = useLocation();
   // "AI 观测"是可展开分组：选中时在 rail 里列出子页（会话 / 供应商 /
-  // 价目管理），沿既有 admin-only 过滤——非 admin 看不到价目入口。
+  // 价目管理 / 预算管理），沿既有 admin-only 过滤——非 admin 看不到价目入口。
   const observabilityExpanded = pathname.startsWith('/admin/observability') && isAdmin;
   return (
     <main className="anim-fade flex flex-1 flex-col overflow-hidden">

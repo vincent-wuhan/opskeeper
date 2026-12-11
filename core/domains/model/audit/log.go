@@ -426,6 +426,13 @@ const (
 	// 所以不并入 ai_provider：对账的人要筛的正是「这一条价目」。
 	ResourceAIPriceTable = auditport.ResourceAIPriceTable
 
+	// ai-observability：预算（ai_budgets）的增改删留痕（成本切片 4.3）。
+	// 预算是能切断一个 scope 的 AI 调用的东西——「谁把上限调低了、谁给这个
+	// consumer 挂了 block 预算」是断流事故的第一个问题。
+	ActionAIBudgetChange = auditport.ActionAIBudgetChange
+	// 预算行按 (scope, 周期, 动作) 一行，resource id 是预算行的数字 id。
+	ResourceAIBudget = auditport.ResourceAIBudget
+
 	// open-webui-adopt-governance：批准后 payload 指纹漂移的自动作废。
 	// 与 approval_reject 并列而不折进去——「人驳回的」与「系统比对指纹
 	// 后撤销的」是两个被分开问的问题；这一行存在即说明该批准带着指纹

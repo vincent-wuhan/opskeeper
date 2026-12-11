@@ -484,10 +484,23 @@ import (
 // 计价）。预算下调而非上调：usage_record 的注释修复让两个仅文档引用的
 // 符号回到可达集，test-only 的降是 admin usecase 的测试聚合 helper 转
 // 为生产调用图一部分。预算的职责是贴住读数，不放过上涨也不虚构下降。
+//
+// 959 → 970 / 635 → 638 / 324 → 332：预算切片（ai-observability 4.3/4.4/4.5）。
+// +11/+3/+8 的构成：usagebudget 评估器的导出面（PeriodStart / EvaluateAll /
+// Measure / Allow / AllowFunc / BlockExecutor / AlertDedupeKey）、预算管理
+// handler 族、以及 Measure 与列表用量拼接的只读路径。dead 的 +3 里有两
+// 个是 AllowFunc 与 AlertDedupeKey——调用点在装配根，随本切片的接线落地；
+// test-only +8 是评估器与列表用量两套测试的替身。回调点：装配根接线与
+// 身份链补全（Allow 的挂载依赖它）落地时重取。
+//
+// 970 → 971 / 638 → 638 / 332 → 333：预算切片的域边界修复。aiops 不再引用
+// approval（决策 284）后，预算域自己声明四个审批结局常量，+1 是这组
+// 常量的 test-only 引用。dead 不变：搬走的 approvalmodel 引用由装配根
+// 的适配器承接，生产调用边没有净增。
 const (
-	unreachableBudget    = 959
-	deadSymbolBudget     = 635
-	testOnlySymbolBudget = 324
+	unreachableBudget    = 971
+	deadSymbolBudget     = 638
+	testOnlySymbolBudget = 333
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

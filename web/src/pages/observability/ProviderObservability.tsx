@@ -86,6 +86,9 @@ export default function ProviderObservabilityPage() {
             <Link to="/admin/observability/prices" className="hover:text-zinc-300">
               {tr('→ 价目管理', '→ Price tables')}
             </Link>
+            <Link to="/admin/observability/budgets" className="hover:text-zinc-300">
+              {tr('→ 预算管理', '→ Budgets')}
+            </Link>
           </span>
         }
         title={tr('供应商观测', 'Provider observability')}

@@ -826,6 +826,16 @@ const (
 	// carries the changed fields (unit prices, window, effective
 	// interval) and never a credential — there is none on this table.
 	ActionAIPriceChange = "ai_price_change"
+
+	// ActionAIBudgetChange records one create, edit or delete of an
+	// ai_budgets row (ai-observability task 4.3, design D6). One action
+	// with the verb in the payload, for the reason ActionAIPriceChange
+	// gives. It matters beyond ordinary config edits because a budget is
+	// what can cut a scope's AI flow: "who raised the limit, who pointed
+	// a block budget at this consumer" is the first question when a
+	// scope is refused or overspends. Payload carries scope, period,
+	// limits, action and the block state at the time of the edit.
+	ActionAIBudgetChange = "ai_budget_change"
 )
 
 // ResourceType buckets used in the resource_type column. Same flat-list
@@ -1006,6 +1016,10 @@ const (
 	// provider, and an operator reconciling a bill filters to exactly
 	// these rows. The resource id is the price row's numeric id.
 	ResourceAIPriceTable = "ai_price_table"
+
+	// ResourceAIBudget names one ai_budgets row (ai-observability task
+	// 4.3). The resource id is the budget row's numeric id.
+	ResourceAIBudget = "ai_budget"
 )
 
 // The write side: what a bounded context holds to declare that something
