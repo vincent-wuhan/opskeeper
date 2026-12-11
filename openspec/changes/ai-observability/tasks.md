@@ -27,9 +27,9 @@
 
 - [x] 4.1 `ai_price_tables` 表 + 管理界面（provider/model/币种/各类 token 单价/费率窗口/生效区间）
 - [x] 4.2 写入时价目快照计算 cost_computed_usd；展示与聚合取 reported 优先、computed 回退并标记来源
-- [ ] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）
-- [ ] 4.4 预算超限 alert 动作接入现有告警闭环
-- [ ] 4.5 预算 block 动作生成 proposal 走 HITL 审批
+- [x] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）——#172
+- [x] 4.4 预算超限 alert 动作接入现有告警闭环——#172
+- [x] 4.5 预算 block 动作生成 proposal 走 HITL 审批——#172。**拦截检查 `Allow` 尚未挂载**：挂载点需要调用方携带 scope 身份，而账本身份链只有 chat 路径盖章且 chat 不经账本装饰器；由 `ai-usage-identity` change 承接（其 C 组）
 - [ ] 4.6 成本环比异常检测与异常告警（含突增倍数与主要贡献维度）
 - [ ] 4.7 成本看板：按团队/用户/任务/事件/供应商/模型/时间段聚合
 
