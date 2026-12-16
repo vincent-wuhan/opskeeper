@@ -5,7 +5,10 @@
 
 ## 0. 前置确认（不是代码）
 
-- [ ] 0.1 确认生产环境 `ai_usage_ledger_enabled` 的实际状态，并决定打开时机（建议：本 change 的 A、B 合并后再开，避免产生不可归属的存量行）
+- [ ] 0.1 确认生产环境 `ai_usage_ledger_enabled` 的实际状态。
+  **打开时机已定（维护者，2026-12-16）：暂时不要打开**，等 B 组（chat 主路径进账本）合并后再开。理由：chat 的模型调用不经过账本装饰器，开关管不到它——现在打开只能记到 investigator / loop / flow 的用量，用户在对话里的调用一条都不会有；打开到 B 合并之间写入的行事后无法补全归属；且开关在启动时读取，每改一次都要重启服务。
+  打开方式（控制台 Agent 设置页目前没有这个开关的入口，只有 `write_enabled`）：管理员调 `PUT /v1/system-settings/agent/ai_usage_ledger_enabled`，请求体 `{"value":"true"}`，然后重启服务。
+  查看当前状态：`SELECT * FROM system_settings WHERE category='agent' AND key='ai_usage_ledger_enabled'`——没有行或值不是 `"true"` 即为关闭。
 
 ## A. 非聊天路径盖章
 
