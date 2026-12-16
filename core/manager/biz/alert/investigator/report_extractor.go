@@ -89,6 +89,7 @@ func (uc *Usecase) extractStructured(ctx context.Context, incident alertmodel.In
 	prompt := buildExtractorPrompt(incident, finalAnswer, locale)
 	cctx, cancel := context.WithTimeout(ctx, uc.cfg.SummarizerTimeout)
 	defer cancel()
+	cctx = stampUsageIdentity(cctx, incident.ID, UsageRoleReportExtractor)
 
 	reply, err := uc.summarizer.Complete(cctx, pigmodel.Request{
 		Selection: domain.ModelSelection{

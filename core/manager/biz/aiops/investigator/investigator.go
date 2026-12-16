@@ -37,8 +37,10 @@ import (
 	"errors"
 	"fmt"
 	aiopstools "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/basetool"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/correlate"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -247,9 +249,36 @@ func (i *Investigator) routingSource() string {
 // dispatch context is decoupled from the caller — the alert HTTP/gRPC
 // handler that triggered this firing has long since returned by the
 // time we get here.
+// UsageAgentRole is the agent role the investigator stamps on its model
+// calls' usage identity: the value the ledger stores in agent_role, and
+// what makes "the investigator is expensive" a query rather than an
+// anecdote. Exported so that a test asserts against the value that is
+// sent instead of a second spelling of it.
+const UsageAgentRole = "investigator"
+
 func (i *Investigator) runOne(incident *model.Incident) {
 	ctx, cancel := context.WithTimeout(context.Background(), i.cfg.LLMTimeout)
 	defer cancel()
+
+	// Stamp the usage identity the ledger attributes this investigation's
+	// model calls to (change ai-usage-identity). The ledger decorator reads
+	// it off the context and nowhere else; the incident is in hand right
+	// here, and until this line it never reached the model call, so every
+	// investigator row was written with no incident and no role.
+	//
+	// The incident id is decimal — the alert domain's own spelling, and the
+	// same string the loop stamps for an alert-entry run, so both paths
+	// aggregate under one incident.
+	//
+	// Two narrow stamps, not one WithUsageIdentity. Today this context is
+	// derived from Background and carries nothing to preserve, so the wide
+	// form would work; but the wide form replaces the whole identity, and
+	// the day an outer scope states a user id here it would erase it
+	// silently. SessionID is not touched: an investigator has an incident
+	// and no chat session, so none is claimed, and the ledger buckets the
+	// absent session as unattributed — which is the truth.
+	ctx = basetool.WithUsageIncident(ctx, strconv.FormatUint(incident.ID, 10))
+	ctx = basetool.WithUsageAgentRole(ctx, UsageAgentRole)
 
 	logCtx := i.log.With(
 		slog.Uint64("incident_id", incident.ID),

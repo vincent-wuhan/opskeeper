@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/vincent-wuhan/opskeeper/core/domain"
+	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 )
@@ -411,5 +412,125 @@ func TestMs(t *testing.T) {
 	}
 	if got := ms(1500 * time.Microsecond); *got != 1 {
 		t.Fatalf("ms(1.5ms) = %d, want 1", *got)
+	}
+}
+
+// ---- source is decided per call (change ai-usage-identity, group A.5) ----
+//
+// The decorator used to carry one source for its whole life, chosen at the
+// composition root — on the assumption that the root builds one client per
+// producing path. It builds one and hands it to all of them, so every
+// loop, investigator and flow call was written to the ledger as "chat".
+// Now the identity on the call's context decides: the agent role a call
+// site stamps says which path it is.
+
+// TestLedgerSourceFollowsTheCallersAgentRole: one decorator, several
+// callers, each filed under its own source.
+func TestLedgerSourceFollowsTheCallersAgentRole(t *testing.T) {
+	_ = withRecorder(t)
+	cases := []struct {
+		name string
+		role string
+		want string
+	}{
+		{"an investigator call", "investigator", "investigator"},
+		{"the alert investigator's verifier", "investigator_hypothesis_verifier", "investigator"},
+		{"the alert investigator's extractor", "investigator_report_extractor", "investigator"},
+		{"a loop phase", "detected", "loop"},
+		{"another loop phase", "postmortem", "loop"},
+		// Unstamped and unmapped roles keep the decorator's default. For a
+		// flow node that default is wrong — the column cannot say "flow" —
+		// and the test below records that as a known gap rather than
+		// pretending it is right.
+		{"an unstamped call keeps the default", "", "chat"},
+		{"a flow node keeps the default (known gap)", "flow_llm_node", "chat"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			spy := &sinkSpy{}
+			client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "chat")
+			ctx := domain.WithUsageAgentRole(context.Background(), c.role)
+
+			if _, err := client.Complete(ctx, pigmodel.Request{}); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			r := spy.recs[0]
+			if r.Source != c.want {
+				t.Fatalf("source = %q, want %q", r.Source, c.want)
+			}
+		})
+	}
+}
+
+// TestLedgerUnmappedAgentRoleKeepsTheDecoratorsDefault: a role the
+// mapping does not know — a chat persona, a flow node — is written with
+// the source the decorator was built with.
+//
+// This is the intended behaviour and it is also a known gap, recorded
+// here so it is not mistaken for completeness. ai_usage_records.source is
+// CHECK-constrained to chat / investigator / loop / higress, and the rows
+// go in by batch: one row with a value outside that list fails its whole
+// INSERT, and the ledger silently under-reports by every row in the batch.
+// A label meaning "unknown" would cost more than the mislabel. So a flow
+// call is currently filed as chat — wrong, but wrong in the way that loses
+// no usage. Filing it correctly needs a value added to the constraint,
+// which is a migration, and is tracked in the ai-usage-identity change
+// (task A.7) rather than done here.
+func TestLedgerUnmappedAgentRoleKeepsTheDecoratorsDefault(t *testing.T) {
+	_ = withRecorder(t)
+	for _, role := range []string{"flow_llm_node", "flow_generate", "incident-investigator", "some-future-caller"} {
+		spy := &sinkSpy{}
+		client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "chat")
+
+		if _, err := client.Complete(domain.WithUsageAgentRole(context.Background(), role), pigmodel.Request{}); err != nil {
+			t.Fatalf("Complete(%s): %v", role, err)
+		}
+		if len(spy.recs) != 1 || spy.recs[0].Source != "chat" {
+			t.Errorf("role %q: rows = %+v; want one row with the decorator's default source", role, spy.recs)
+		}
+	}
+}
+
+// TestLedgerSourceIsAlwaysAValueTheColumnAccepts: the constraint the row
+// has to fit, checked against the model's own vocabulary rather than a
+// second list. A source derived here that the table rejects would drop a
+// whole batch of rows.
+func TestLedgerSourceIsAlwaysAValueTheColumnAccepts(t *testing.T) {
+	_ = withRecorder(t)
+	roles := []string{"", "investigator", "investigator_hypothesis_verifier", "investigator_report_extractor",
+		"detected", "correlated", "investigated", "critiqued", "approved", "postmortem",
+		"failed", "aborted", "flow_llm_node", "flow_generate", "rca", "something-new"}
+	allowed := map[string]bool{
+		model.UsageSourceChat: true, model.UsageSourceInvestigator: true,
+		model.UsageSourceLoop: true, model.UsageSourceHigress: true,
+	}
+	for _, role := range roles {
+		spy := &sinkSpy{}
+		client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "chat")
+		if _, err := client.Complete(domain.WithUsageAgentRole(context.Background(), role), pigmodel.Request{}); err != nil {
+			t.Fatalf("Complete(%q): %v", role, err)
+		}
+		if got := spy.recs[0].Source; !allowed[got] {
+			t.Errorf("role %q derived source %q, which ai_usage_records.source rejects; its whole batch would fail to insert", role, got)
+		}
+	}
+}
+
+// TestLedgerLoopPhaseRolesAreTheLoopsOwnPhases: the decorator matches loop
+// phases by name and cannot import the loop package to get the names — a
+// shared observability package does not depend on a business domain. So
+// the list here is a copy, and this is what keeps the copy honest.
+//
+// The dependency direction is the other way: the loop package's tests may
+// import the decorator. The test lives there (loop's usage_identity_test
+// asks the decorator to file one call per real phase), so that adding a
+// phase without teaching the decorator fails in the package that added it.
+// What this side pins is the half it can see: every name the copy lists is
+// accepted by the column, and none of them is an investigator role.
+func TestLedgerLoopPhaseRolesAreFiledUnderLoop(t *testing.T) {
+	for role := range loopPhaseRoles {
+		if got := sourceFor(role, ledgerSourceChat); got != model.UsageSourceLoop {
+			t.Errorf("sourceFor(%q) = %q, want %q", role, got, model.UsageSourceLoop)
+		}
 	}
 }

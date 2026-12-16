@@ -9,13 +9,13 @@
 
 ## A. 非聊天路径盖章
 
-- [ ] A.1 写覆盖测试（先红后绿）：对 investigator / loop / RCA / flow 各一条，断言"模型调用时 ctx 上带有正确的身份"——当前应当失败
-- [ ] A.2 investigator：`runOne` 调模型前盖章（`incident.ID` + `AgentRole="investigator"`）
-- [ ] A.3 loop：`CallInput` 增加 incident 字段；编排方填入；`LLMCaller.Call` 调模型前盖章（incident + phase 名）
-- [ ] A.4 RCA / flow：按各自持有的身份盖章
-- [ ] A.5 `source` 标签按调用方传入，去掉 `ledger_completer.go` 里硬编码的 `"chat"`
-- [ ] A.6 修正 `basetool/usage_identity.go` 文件头注释，使其与实际接线一致（或在其中指明 chat 那条的 state 由 B 决定）
-- [ ] A.7 加一条守卫：账本里 `source` 的取值词表集中声明，新增调用方必须登记（防止再次出现错标）
+- [x] A.1 写覆盖测试（先红后绿）：对 investigator / loop / RCA / flow 各一条，断言"模型调用时 ctx 上带有正确的身份"——先确认全部失败，再改生产代码
+- [x] A.2 investigator：`runOne` 调模型前盖章（`incident.ID` + `AgentRole="investigator"`）
+- [x] A.3 loop：**实现与原计划不同**。没有给 `CallInput` 加字段——编排器在 `walkPhases` 派发任何 phase 前盖一次事件 id（`Executor` 的签名只有 `Plan`，派发点是唯一能覆盖它的位置），`LLMCaller.Call` 盖 phase 名。**事件 id 只在确为告警事件时盖**：`RunOptions.IncidentID` 是闭环运行标识，chat 升级的运行在这一栏装的是会话 id；判据为 `TriggeredBy == "alert"` 且 id 为正整数
+- [x] A.4 RCA / flow：RCA（`biz/alert/investigator`）两处模型调用各盖事件 id 与自己的角色；**flow 只盖角色、不盖事件**——`GenerateGraph` 是设计时工作，llm 节点的 `RunContext.Trigger` 是自由 map，从里面认事件 id 属于从内容猜测
+- [x] A.5 `source` 改为每次调用按 context 上的 agent role 推导（装饰器内）。**flow 的调用仍记为 chat**：`source` 列有 CHECK 约束且按批写入，越界值会让整批 INSERT 失败；正确标注需要给约束加值（迁移），并入 A.7
+- [x] A.6 修正 `basetool/usage_identity.go` 文件头注释：逐条对应实际接线，写明 chat 那条"已盖章但尚未进账本，由 B 承接"，并新增 flow 一条与"盖章必须是窄盖章"的约束
+- [ ] A.7 加一条守卫：账本里 `source` 的取值词表集中声明，新增调用方必须登记（防止再次出现错标）。**进度**：守卫已加（装饰器产出的每个值都在 `model/aiops` 词表内；词表与列的 CHECK 约束对着真实表互核；loop 的 phase 名单由 loop 包遍历真实 phase、经真实装饰器核对）。**未做**：给约束加 `flow` 值以正确标注 flow 来源——需要一次迁移
 
 ## B. chat 主路径接入账本
 

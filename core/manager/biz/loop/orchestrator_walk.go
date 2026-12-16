@@ -27,6 +27,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/domain"
@@ -89,6 +91,31 @@ func (o *orchestrator) lookupWorker(p Phase) (PhaseWorker, error) {
 // Returns the slice of events emitted (in chronological order)
 // plus the FinalPhase. The caller appends the result to RunResult.
 func (o *orchestrator) walkPhases(ctx context.Context, opts RunOptions, from Phase) ([]loopmodel.Event, Phase, error) {
+	// Stamp the run's incident as the usage identity's incident id, once,
+	// before any phase is dispatched (change ai-usage-identity). Every
+	// Planner, Executor and Verifier — and every model call inside them —
+	// inherits it from this context. It is stamped here rather than at the
+	// model call sites because the Executor's signature carries only a
+	// Plan: a worker has no other way to learn the incident it is working
+	// on, and until this line existed every loop model call reached the
+	// ledger with no incident.
+	//
+	// RunOptions.IncidentID is the run's identifier, and it is an alert
+	// incident's id only on the alert-entry path. A chat-promoted run
+	// carries the conversation id under the same field (chatdiagnose hands
+	// ConversationID in), and harness and MCP runs carry their own. Writing
+	// a conversation id into the ledger's incident_id would file one
+	// conversation's model spend under an incident that does not exist, and
+	// nothing downstream could tell — so the id is stamped only when the run
+	// says it came from an alert AND the id parses as a positive integer,
+	// the same test AlertTriggerAdapter applies. Everything else stamps
+	// nothing here: a blank incident is a true statement, a wrong one is not.
+	//
+	// The narrow stamp: stamping nothing leaves whatever the caller put on
+	// the context. Nothing is stored on the orchestrator — it is reused
+	// across runs, and a field on it would write one run's identity onto
+	// another's ledger rows.
+	ctx = domain.WithUsageIncident(ctx, usageIncidentID(opts))
 	events := make([]loopmodel.Event, 0, 8)
 	current := from
 	attempt := 1
@@ -700,4 +727,29 @@ func (o *orchestrator) renderPostmortemMarkdown(ctx context.Context, opts RunOpt
 		return ""
 	}
 	return doc.Markdown
+}
+
+// usageIncidentID returns the id a loop run may be attributed to as an
+// alert incident on the usage ledger, or "" when the run's IncidentID is
+// not one. See the note in walkPhases for why the field alone cannot be
+// trusted: the same RunOptions slot carries an alert incident id, a chat
+// conversation id, or a harness/MCP id, depending on the entry path.
+//
+// Two conditions, both required. "alert" alone is not enough — a caller
+// that labels a run "alert" with a non-numeric id is describing an
+// incident the alert domain cannot load (AlertTriggerAdapter would decline
+// it too). Numeric alone is not enough — a numeric id on a chat-promoted
+// run is a coincidence of formatting, not an incident.
+func usageIncidentID(opts RunOptions) string {
+	if opts.TriggeredBy != "alert" {
+		return ""
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(opts.IncidentID), 10, 64)
+	if err != nil || id == 0 {
+		return ""
+	}
+	// Base 10. The second argument is the base, not the bit width: the
+	// alert domain's own id is decimal, and the ledger stores the string
+	// the other tools join on.
+	return strconv.FormatUint(id, 10)
 }

@@ -497,10 +497,16 @@ import (
 // approval（决策 284）后，预算域自己声明四个审批结局常量，+1 是这组
 // 常量的 test-only 引用。dead 不变：搬走的 approvalmodel 引用由装配根
 // 的适配器承接，生产调用边没有净增。
+//
+// 971 → 971 / 638 → 636 / 333 → 335：ai-usage-identity A 组（非聊天路径的身份盖章）。
+// 总数不变，构成移动：dead −2 是 core/domain 的两个窄盖章函数
+// （WithUsageIncident / WithUsageAgentRole）此前只有测试调用，现在 loop、
+// investigator、flow 的生产代码都调它们；test-only +2 是这一组新增的
+// 测试辅助（捕获身份的替身与判据函数的表驱动用例）。没有新的 dead 符号。
 const (
 	unreachableBudget    = 971
-	deadSymbolBudget     = 638
-	testOnlySymbolBudget = 333
+	deadSymbolBudget     = 636
+	testOnlySymbolBudget = 335
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

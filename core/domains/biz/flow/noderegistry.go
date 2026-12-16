@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 )
 
 // NodeKind classifies a node's structural behaviour so the engine and
@@ -260,6 +262,10 @@ func execLLM(ctx context.Context, x Executors, cfg map[string]any, _ *RunContext
 	}
 	lctx, cancel := context.WithTimeout(ctx, llmNodeTimeout)
 	defer cancel()
+	// The narrow stamp: sets the role, keeps any identity the caller stated.
+	// Nothing is read off RunContext.Trigger to fill the incident — see the
+	// note on the usage roles in generate.go.
+	lctx = domain.WithUsageAgentRole(lctx, UsageAgentRoleLLMNode)
 	answer, err := x.LLM.RunLLM(lctx, system, prompt)
 	if err != nil {
 		return NodeResult{}, fmt.Errorf("llm node: %w", err)
