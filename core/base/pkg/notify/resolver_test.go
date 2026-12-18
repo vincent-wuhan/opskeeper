@@ -235,3 +235,35 @@ func TestThePackageHoldsNoSecondRegistry(t *testing.T) {
 		}
 	}
 }
+
+// TestUninstallingTheViewLeavesNoChannelBuildable pins the scenario "卸载视图后
+// 内置渠道也建不出来" of the requirement "视图是启动期一次性安装的" (change
+// notifier-builtin-kernel-migration).
+//
+// The requirement's first draft said that after the view is uninstalled a
+// channel "only in the old map" still builds. That was true while the old map
+// existed and stopped being true when notifier-legacy-map-removal deleted it:
+// BuildChannel now has one source and no fallback. This is the same property
+// read from the other side — uninstalling the view takes the builtin channels
+// with it, because they live in the view and nowhere else. A fallback that
+// crept back in would make this pass in the wrong direction: the second build
+// would succeed.
+func TestUninstallingTheViewLeavesNoChannelBuildable(t *testing.T) {
+	t.Cleanup(func() { InstallChannelResolver(nil) })
+	InstallChannelResolver(stubView())
+
+	spec := ChannelSpec{Type: "webhook", Name: "hook-a", URL: "https://example.test/hook"}
+	if _, err := BuildChannel(spec, nil); err != nil {
+		t.Fatalf("with the view installed, a builtin webhook did not build: %v", err)
+	}
+
+	InstallChannelResolver(nil)
+
+	sender, err := BuildChannel(spec, nil)
+	if err == nil {
+		t.Fatalf("after the view was uninstalled, %q still built (%v): something resolves channels besides the view", spec.Type, sender)
+	}
+	if got, want := err.Error(), `notify: unknown channel type "webhook"`; got != want {
+		t.Errorf("error = %q, want %q — the text is the one the requirement freezes", got, want)
+	}
+}
