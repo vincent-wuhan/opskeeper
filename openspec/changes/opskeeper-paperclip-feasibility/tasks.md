@@ -21,11 +21,17 @@
 
 ## 3. Future Implementation Validation
 
-- [ ] 3.1 Pin a Paperclip release or commit for the first implementation and record its plugin API surface.
+> **Re-checked 2026-12-21 against the fork itself.** #157 (2026-12-02) reverted 3.1 / 3.3 / 3.4 / 3.5 to unchecked without recording a reason. Verified directly in `vincent-wuhan/paperclip` (fork of `paperclipai/paperclip`): PR #1, #2 and #3 are all merged on `master`, and #3's merge commit `5541357c` is that `master`'s current HEAD. The four are re-ticked on that repository-level evidence — which is what the rule in design.md asks for, as opposed to a Multica status or an attachment. Not changed by this: 3.2 and 3.6–3.14 remain open, and S3 (the approval bridge) is still unapplied.
+
+- [x] 3.1 Pin a Paperclip release or commit for the first implementation and record its plugin API surface.
+       Delivered with S1 (PR #1, merged `d6cb43c1`, 2026-09-30) and carried by PR #3: `tools/opskeeper-paperclip-contract/baseline.lock` pins Paperclip `0f14d261` (policy `patch-only`) and OpsKeeper `8774f7b3` as a read-only anchor; `docs/api-surface.md` records the first-batch surface.
 - [ ] 3.2 Confirm or add an OpsKeeper scoped service account with read-only and approval-only scopes.
-- [ ] 3.3 Build a fake OpsKeeper contract server covering incident list/detail, archive, approval, and failure paths.
-- [ ] 3.4 Scaffold a Paperclip plugin manifest with minimal read-only capabilities.
-- [ ] 3.5 Implement incident polling, idempotent mapping, cursor persistence, and stale-state display.
+- [x] 3.3 Build a fake OpsKeeper contract server covering incident list/detail, archive, approval, and failure paths.
+       Delivered with S1 (PR #1): `tests/contract/fake_opskeeper.ts` (393 lines) serves `/api/v1/incidents`, `/api/v1/approvals` and the `/__control/failure` injection point; seven case files cover 400 / 401 / 403 / 404 / 409 / 503 / 504.
+- [x] 3.4 Scaffold a Paperclip plugin manifest with minimal read-only capabilities.
+       Delivered by PR #3 (merged `5541357c` into `vincent-wuhan/paperclip` `master`, 2026-10-09): `packages/plugins/plugin-opskeeper-sync/src/manifest.ts`.
+- [x] 3.5 Implement incident polling, idempotent mapping, cursor persistence, and stale-state display.
+       Delivered by PR #3: `src/worker.ts` (polling), `src/sync.ts` (idempotent mapping and cursor), `src/ui/index.tsx` (stale-state display), with `tests/sync.spec.ts` and `tests/plugin.spec.ts`.
 - [ ] 3.6 Add Paperclip UI surfaces for incident list, timeline, RCA summary, evidence links, and OpsKeeper deep links.
 - [ ] 3.7 Add read-only agent tools with schema validation, timeout, rate limit, and audit logging.
 - [ ] 3.8 Implement the approval bridge behind `approvalBridgeEnabled=false` and verify it remains disabled by default.
