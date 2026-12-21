@@ -261,7 +261,7 @@ describe('PriceTables（4.1）新建表单', () => {
   it('其它失败展示后端消息；必填缺失不提交', async () => {
     const user = userEvent.setup();
     renderPage();
-    let dialog = await openCreate(user);
+    const dialog = await openCreate(user);
     await user.click(within(dialog).getByRole('button', { name: '保存' }));
     const err = await screen.findByTestId('price-form-error');
     expect(err).toHaveTextContent('请填写供应商');
