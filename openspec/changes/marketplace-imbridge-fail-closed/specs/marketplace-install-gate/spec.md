@@ -1,3 +1,10 @@
+## Purpose
+
+marketplace 安装闸的默认安全姿态。来自 v2026.11.0 安全审查（`plugin-architecture-security-review`，
+PR #145）定级为 S-1 的缺陷：生产默认 `DevMode=true`，环境变量未设置时即以最宽松姿态启动，
+安全属性依赖管理员事后记得收紧。本 capability 规定默认值反转为关闭（fail closed）——
+源白名单与签名强制默认生效，DevMode 只在显式开启时才放开。随 v2026.11.1（安全修补）交付。
+
 ## ADDED Requirements
 
 ### Requirement: DevMode 默认关闭（fail closed）
