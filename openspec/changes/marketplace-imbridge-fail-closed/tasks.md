@@ -27,4 +27,5 @@
 
 - [x] 4.1 `go build ./cmd/opskeeper/ ./core/...` + 相关包 `go test -race` 全绿
 - [x] 4.2 三项各自独立 commit（Conventional Commits），patch 附件通道交付
-- [ ] 4.3 评估 v2026.11.1 修补版发版（发布运维官，在三项合入后）
+- [x] 4.3 评估 v2026.11.1 修补版发版（发布运维官，在三项合入后）
+       已发版（2026-11-25）。tag `v2026.11.1`（`370429db`）绑定 `backend_commit=b78c4dbd`（#148），三项 S 级修复均在该提交内：`cmd/opskeeper/marketplace_devmode_test.go`（S-1）、`iam/biz/user/usecase_imbridge_test.go`（S-2）、`server/imbridge/http_feishu_gate_test.go` 与 `feishu/verify_test.go`（S-3）。维护者 2026-12-21 确认计为完成。与 4.2「三项各自独立 commit」的出入：实际合为一个 squash 提交 `b78c4dbd`，未按 S-1/S-2/S-3 拆分；`RELEASE_VERSION.json` 为 `release_candidate: false`。
