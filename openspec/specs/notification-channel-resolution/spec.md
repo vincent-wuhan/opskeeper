@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change notifier-legacy-map-removal. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 渠道解析只读内核视图
 
 `notify.BuildChannel` MUST 只读启动期安装的渠道视图（内核 `KindNotifier` 的解析结果）。
@@ -69,3 +71,20 @@ notify e2e 用例 MUST 在零修改的前提下继续通过。
 - **THEN** 六组比对里 Sender 名、HTTP 方法、路径、请求体字节、签名 header 全部一致，
   `TestTheSixBuiltinChannelsResolveIdenticallyThroughTheKernel` 通过
 
+### Requirement: 视图是启动期一次性安装的
+
+渠道视图 MUST 由装配根在启动期安装一次；`InstallChannelResolver(nil)` MUST 卸载视图。
+视图 MUST 是启动期快照：运行期对内核条目的变更不改变已安装视图的答案，重启后生效。
+
+- **WHEN** `InstallChannelResolver(nil)` 之后调用 `BuildChannel`
+- **THEN** 对任何渠道类型返回 `unknown channel type %q`，与从未安装过视图逐位相同
+
+- **WHEN** 运行期 `Deactivate` 一个持有某渠道类型的包
+- **THEN** 已安装视图对该类型的答案不变，直至进程重启
+
+#### Scenario: 卸载视图后内置渠道也建不出来
+
+- **WHEN** 安装视图、用一条 `webhook` spec 构造成功，随后 `InstallChannelResolver(nil)`，
+  再用同一条 spec 构造
+- **THEN** 第一次构造成功；第二次返回 `unknown channel type "webhook"`——旧 map 已随
+  `notifier-legacy-map-removal` 删除，没有视图就没有任何渠道可建
