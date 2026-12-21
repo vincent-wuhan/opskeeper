@@ -1,4 +1,13 @@
-## ADDED Requirements
+# im-bridge-service-identity Specification
+
+## Purpose
+
+IM bridge 的专用受限服务身份及其启动语义。来自同一次安全审查的 S-2：IM 会话此前固定使用
+bootstrap 超管（user id 1）执行，任何能向已配置 IM bot 发消息的人都能触发一个 superuser
+会话、绕过 RBAC。本 capability 规定 IM bridge 改用专用的受限服务账号，身份建不出来就不注册
+路由（fail closed），调用方以普通用户角色进入。随 v2026.11.1（安全修补）交付。
+
+## Requirements
 
 ### Requirement: IM bridge 使用专用受限服务身份
 

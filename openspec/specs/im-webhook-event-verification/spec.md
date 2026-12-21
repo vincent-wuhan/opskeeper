@@ -1,4 +1,12 @@
-## ADDED Requirements
+# im-webhook-event-verification Specification
+
+## Purpose
+
+IM webhook 入站事件的强校验。来自同一次安全审查的 S-3：飞书 app 的 `encrypt_key` 为空时
+整体跳过验签，事件零校验即进入处理。本 capability 规定未配置加密 key 的 app 拒绝处理事件
+（401），`verify_token` 必须参与校验。随 v2026.11.1（安全修补）交付。
+
+## Requirements
 
 ### Requirement: 未配置 EncryptKey 的飞书 app 拒绝处理事件
 
