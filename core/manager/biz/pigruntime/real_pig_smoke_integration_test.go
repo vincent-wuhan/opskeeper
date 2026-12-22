@@ -110,7 +110,7 @@ func TestRealPiGSmokeTurnAuthError(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), "pig-launcher")
 	script := "#!/bin/sh\n" +
 		"export HOME=" + home + "\n" +
-		"export ANTHROPIC_API_KEY=sk-ant-fake-key-for-opskeeper-smoke\n" +
+		"export ANTHROPIC_API_KEY=fake-not-a-key\n" +
 		"exec " + binary + " \"$@\"\n"
 	if err := os.WriteFile(launcher, []byte(script), 0o755); err != nil {
 		t.Fatalf("write launcher: %v", err)
