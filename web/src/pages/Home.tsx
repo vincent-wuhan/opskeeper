@@ -22,6 +22,7 @@ import { PromptCard } from '@/components/PromptCard';
 import { StatusRow } from '@/components/StatusRow';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { useAgents, avatarFor } from '@/store/agents';
+import { recentRanks, recordAgentUse, sortByRecent, useRecentAgents } from '@/store/recentAgents';
 import { Chip } from '@/components/ui/Chip';
 // personaLabel resolves an agent_id to its localized display name — same
 // tables AgentBadge renders from. Don't re-declare a mapping here.
@@ -216,6 +217,15 @@ export default function HomePage() {
   // 防连点：正在建会话的 persona id。刻意不复用 submitting —— 那是主
   // 输入框的语义，两者不该互相锁死。
   const [startingAgent, setStartingAgent] = useState<string | null>(null);
+  // 最近使用排序在渲染时做，不在拉取时做：agents 只在挂载时拉一次，若在
+  // setAgents 里排，用户在首页点完一张卡（记录已变）回到首页时顺序还是
+  // 旧的。订阅 store 让每次渲染都按当前记录排。用 recent 原始数组作为
+  // selector 值——它在每次记录时都是新引用，变化即触发重排。
+  const recent = useRecentAgents((s) => s.recent);
+  const sortedAgents = useMemo(
+    () => sortByRecent(agents, (a) => a.name, recentRanks(recent)),
+    [agents, recent],
+  );
 
   // 进首页时随机一条问候 + 4 张 prompt 卡；mount 期间不变。
   const greetingPair = useMemo(() => GREETINGS[Math.floor(Math.random() * GREETINGS.length)], []);
@@ -279,8 +289,9 @@ export default function HomePage() {
   }, []);
 
   // persona 快捷卡。best-effort: 拉不到就整段不渲染，绝不把首页拖进错误态。
-  // 取后端返回的前 6 个 —— Agents.tsx 的 builtinRank/BUILTIN_ORDER 排序是
-  // 该文件的模块私有，本任务不动它（顺序可能与档案墙不一致，已记 deferred）。
+  // 取前 6 个可对话的 persona，渲染时按最近使用排序（见 sortedAgents）。
+  // 与档案墙仍不保证同序——那边对没用过的保留精选顺序（默认 → 专项 →
+  // 审查者），这边保留后端返回序；两边共同的只有"用过的在前"这一条。
   useEffect(() => {
     let cancelled = false;
     listAgents()
@@ -348,6 +359,8 @@ export default function HomePage() {
     try {
       const label = personaLabel(agentName, tr);
       const session = await createSession({ title: label.slice(0, 30), agent_id: agentName });
+      // 成功才记（team-memory 2.2）：绑定具体 persona 的会话建成了，这算一次使用。
+      recordAgentUse(agentName);
       navigate(`/chat/${session.id}`);
     } catch (err) {
       setError((err as Error).message || tr('创建会话失败', 'Failed to create session'));
@@ -426,7 +439,7 @@ export default function HomePage() {
                 {tr('你的 Agent', 'Your agents')}
               </h2>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                {agents.map((a) => {
+                {sortedAgents.map((a) => {
                   const busy = startingAgent === a.name;
                   return (
                     <button

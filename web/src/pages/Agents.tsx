@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Copy,
+  History,
   MessageSquarePlus,
   Pencil,
   Plus,
@@ -33,6 +34,7 @@ import { cn } from '@/lib/cn';
 import { Modal } from '@/components/Modal';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { useAgents, avatarFor } from '@/store/agents';
+import { recentRanks, recordAgentUse, useRecentAgents } from '@/store/recentAgents';
 import { Button, Card, Chip, EmptyState, PageHeader } from '@/components/ui';
 import {
   createUserAgent,
@@ -107,6 +109,27 @@ export default function AgentsPage() {
     });
   }, [items, query]);
 
+  // 最近使用分组（team-memory 2.3）。档案墙不整体按最近使用重排：精选序是给
+  // 新用户的分诊导轨（见 BUILTIN_ORDER 的注释），被使用习惯冲掉就没了。
+  // 用过的提成最前面一个分组，其余的原序不动、不重复。
+  //
+  // 搜索时不分组：用户在找一个具体的助理，置顶的"最近使用"只会把匹配结果
+  // 的次序打乱。所以 query 非空时两组为空，走原来的单一网格。
+  const recent = useRecentAgents((s) => s.recent);
+  const { recentItems, otherItems } = useMemo(() => {
+    if (query.trim()) return { recentItems: [] as AgentSummary[], otherItems: [] as AgentSummary[] };
+    const rank = recentRanks(recent);
+    const used: AgentSummary[] = [];
+    const rest: AgentSummary[] = [];
+    for (const a of filtered) (rank.has(a.name) ? used : rest).push(a);
+    // filtered 已是精选序；组内改按最近使用排。
+    used.sort((a, b) => (rank.get(a.name) ?? 0) - (rank.get(b.name) ?? 0));
+    return { recentItems: used, otherItems: rest };
+    // query：函数体直接读了它（搜索时不分组）。filtered 也依赖 query，但它
+    // 是筛选的结果，不是筛选的条件——依赖里写函数体真正读的东西。
+    // recent：分组的依据（经 recentRanks），记录一变就重新分组。
+  }, [filtered, recent, query]);
+
   return (
     <main className="anim-fade flex flex-1 flex-col overflow-hidden">
       <PageHeader
@@ -153,7 +176,7 @@ export default function AgentsPage() {
           <div className="flex h-40 items-center justify-center text-sm text-zinc-500">{tr('加载中…', 'Loading…')}</div>
         ) : filtered.length === 0 ? (
           <AgentsEmpty hasItems={items.length > 0} onCreate={() => setEditing({ mode: 'create' })} />
-        ) : (
+        ) : recentItems.length === 0 ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((a) => (
               <AgentCard
@@ -165,6 +188,41 @@ export default function AgentsPage() {
               />
             ))}
           </div>
+        ) : (
+          <>
+            <section data-testid="recent-agents-group" className="mb-6">
+              <h2 className="mb-3 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-zinc-500">
+                <History size={12} />
+                {tr('最近使用', 'Recent')}
+              </h2>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {recentItems.map((a) => (
+                  <AgentCard
+                    key={a.name}
+                    agent={a}
+                    onView={() => setViewing(a)}
+                    onEdit={() => setEditing({ mode: 'edit', agent: a })}
+                    onDelete={() => setDeleting(a)}
+                  />
+                ))}
+              </div>
+            </section>
+            {otherItems.length > 0 && (
+              <section data-testid="other-agents-group">
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {otherItems.map((a) => (
+                    <AgentCard
+                      key={a.name}
+                      agent={a}
+                      onView={() => setViewing(a)}
+                      onEdit={() => setEditing({ mode: 'edit', agent: a })}
+                      onDelete={() => setDeleting(a)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
       </div>
 
@@ -307,6 +365,8 @@ function AgentCard({
     try {
       const title = tr(`使用 ${agent.name} - 新会话`, `Using ${agent.name} - new session`).slice(0, 60);
       const session = await createSession({ title, agent_id: agent.name });
+      // 成功才记（team-memory 2.2）：绑定具体 persona 的会话建成了，这算一次使用。
+      recordAgentUse(agent.name);
       navigate(`/chat/${session.id}`);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : (e as Error).message);
@@ -318,6 +378,7 @@ function AgentCard({
     <Card
       role="button"
       tabIndex={0}
+      data-agent-card={agent.name}
       className="group flex cursor-pointer flex-col transition-colors hover:bg-zinc-800/40"
       onClick={onView}
       onKeyDown={(e) => {
@@ -469,6 +530,8 @@ function AgentDetailModal({
     try {
       const title = tr(`使用 ${agent.name} - 新会话`, `Using ${agent.name} - new session`).slice(0, 60);
       const session = await createSession({ title, agent_id: agent.name });
+      // 成功才记（team-memory 2.2）：绑定具体 persona 的会话建成了，这算一次使用。
+      recordAgentUse(agent.name);
       navigate(`/chat/${session.id}`);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : (e as Error).message);

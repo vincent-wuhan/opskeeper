@@ -304,7 +304,7 @@ describe('Budgets（4.3）新建表单', () => {
   it('scope_id 必填；非法上限（负数 / 小数 token）不提交', async () => {
     const user = userEvent.setup();
     renderPage();
-    let dialog = await openCreate(user);
+    const dialog = await openCreate(user);
     await user.type(within(dialog).getByLabelText(/^Token 上限/), '10');
     await user.click(within(dialog).getByRole('button', { name: '保存' }));
     expect(await screen.findByTestId('budget-form-error')).toHaveTextContent('请填写范围 ID');

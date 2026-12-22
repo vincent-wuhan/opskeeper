@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 用户偏好本地持久化(第一层)
-系统 SHALL 将用户偏好持久化到本地。既有持久化能力(主题偏好、accent、结构性视图状态、模型选择)SHALL 保持回归验证;本层唯一新增能力 SHALL 为「常用 Agent 最近使用」:新建持久化 store 记录最近派发的 Agent persona(id 与时间戳),按最近使用自动排序并设条目上限,MUST 排除虚拟 persona `'default'`。⌘K Agent 面板与 Agent 档案墙 SHALL 按最近使用排序消费该偏好。第一层 MUST 不跨设备、MUST 不做跨会话语义记忆。记录 SHALL 只挂会话创建成功路径。
+系统 SHALL 将用户偏好持久化到本地。既有持久化能力(主题偏好、accent、结构性视图状态、模型选择)SHALL 保持回归验证;本层唯一新增能力 SHALL 为「常用 Agent 最近使用」:新建持久化 store 记录最近派发的 Agent persona(id 与时间戳),按最近使用自动排序并设条目上限,MUST 排除虚拟 persona `'default'`。首页 persona 快捷卡与 Agent 档案墙 SHALL 按最近使用排序消费该偏好。第一层 MUST 不跨设备、MUST 不做跨会话语义记忆。记录 SHALL 只挂会话创建成功路径。
 
 #### Scenario: 偏好跨会话保留
 - **WHEN** 用户修改主题/accent/常用 Agent 后重新打开平台
@@ -16,7 +16,7 @@
 - **THEN** 不记入最近使用记录
 
 #### Scenario: 面板与档案墙按最近使用排序
-- **WHEN** 用户打开 ⌘K Agent 面板或档案墙
+- **WHEN** 用户打开首页 persona 快捷卡或档案墙
 - **THEN** 最近使用的 Agent 排序靠前
 
 #### Scenario: 第一层边界
