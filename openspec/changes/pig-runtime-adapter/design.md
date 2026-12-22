@@ -151,4 +151,36 @@ Implementation tasks remain independently reviewable so the squad can progress i
 
 ## Open Questions
 
-- None blocking the read-only first slice. The PiG executable distribution and exact subprocess protocol are implementation details to be pinned during build.
+- **2026-12-22 更正。** 此前这里写的是「None blocking the read-only first slice. The … subprocess protocol are implementation details to be pinned during build.」这句不成立：子进程协议**就是**阻塞项——已交付的进程驱动对的是一套假想的协议，与真 PiG v0.4.0 对不上（实测记录与重新规划见 tasks.md 顶部）。下面三条在切片 A / B 开工前需要先定。
+
+### OQ-1 Manager 侧的裁决实现：复用 `policygate`，还是接 `ToolGateway`
+
+PiG 子进程的工具调用经 `opskeeper-gate` 送到宿主。在 edge 上，应答方是 `core/edge/policygate`。Manager 这边有两种做法。
+
+**(a) Manager 直接复用 `core/edge/policygate`。**
+
+- 优点：只此一套裁决；审批队列、人批、超时拒绝、批准回执都是现成的；edge 上已经过生产验证。
+- 障碍：`core/manager/go.mod` 明文规定 manager **不链接** `core/edge`——「节点面通过 tunnel 接受指令，从不被链接进来；非测试文件 import `core/edge` 是边界违规」。`scripts/modulecheck` 强制。要走这条路，得先把 `policygate` 从 edge 模块里搬出来（搬到 `core/floor` 或 `core/wire` 一类的两平面共享位置），这本身是一次带迁移的重构。
+- 即便搬出来，它裁决的输入也不够：它不知道「这次调用属于哪个任务、钉死了哪个事件和哪些资源」——那是 Manager 的 `RuntimeSemantics`，policygate 的 `Policy` 接口里没有这些概念。
+
+**(b) Manager 新写一个薄适配器，把 `wire.GateRequest` 接到已有的 `ToolGateway`。**
+
+- 优点：`ToolGateway` 已写完并有失败闭合矩阵，七道闸正是为 Manager 的治理事实（租户、角色、事件作用域、资源作用域、只读发布、限流）设计的；不碰模块边界；协议类型 `wire.GateRequest` / `GateVerdict` 两平面共享，扩展侧不用改。
+- 代价：Manager 上有第二套裁决实现。它与 edge 的 policygate **不是重复**——两者回答的问题不同（见下表）——但「批准要等人」这一段 Manager 侧没有现成的：`ToolGateway` 是写 proposal 后返回，走既有的 HITL 审批路径，而那条路径目前与 PiG 子进程没有连接（原 3.5 遗留，见 B.4）。
+
+| | edge `policygate` | Manager `ToolGateway` |
+|---|---|---|
+| 回答的问题 | 这个工具能不能跑；需要人批准吗 | 这次调用属于谁；在不在任务钉死的授权范围内 |
+| 裁决依据 | 清单声明的工具类别、角色上限、影响半径 | 声明对账、租户、角色、事件作用域、资源作用域、只读发布、限流 |
+| 审批 | 内置：等人、超时拒绝、批准回执 | 不内置：写 proposal 后返回 |
+| 台账 | 审计行（可选） | 专用调用台账表 + 审计行，拒绝也落 |
+
+**建议 (b)。** 理由：(a) 的两个障碍（模块边界、输入不含任务作用域）任何一个都足以否决它，且都不是靠适配能绕过的；(b) 的代价（第二套实现）是真实的，但两套回答的是不同问题，不是同一件事写了两遍。若将来想让 Manager 也有「等人批准」的内置路径，那是在 `ToolGateway` 之上补审批等待，不是换成 policygate。
+
+### OQ-2 「钉死的工具实现」是哪些、从哪取
+
+`ToolGateway` 放行后由 `ToolDispatcher` 执行。`gateway.go` 的接口注释写的是「生产侧由 Manager 装配把调用交给钉死的工具实现」，但没定：PiG 子进程里模型能看见的工具，其实现是 Manager 进程内的函数、是 PiG 进程内扩展注册的 handler、还是节点面上的工具。这决定 B.4 的形状，也决定结果要不要跨进程传回。
+
+### OQ-3 PiG 作为子进程时，治理事实的可信度
+
+`opskeeper-gate` 的设计前提是「agent 进程内没有任何东西能被信任来决定自己的工具能不能跑」，身份由宿主自己解析。PiG 在 Manager 内作为子进程时宿主就是 Manager，`GateRequest` 里的 `SessionID` 要能被 Manager 映射回任务 Launch 时钉死的 `RuntimeSemantics`。环境变量（`PIG_TASK_ID` 等）由 Manager 写进子进程环境，子进程内的扩展能读——但进程自己读到的东西不能当作身份凭据。B.2 需要「以 Manager 记录为准」的测试钉住这一点。
