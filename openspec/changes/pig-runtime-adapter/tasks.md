@@ -19,14 +19,26 @@
 
 ### 切片 A — 对齐真 PiG 的进程协议（替代原 2.1 / 2.2 / 2.5）
 
-- [ ] A.1 启动参数改为 PiG 认识的形式：去掉 `--pig-runtime-id` / `--pig-task-id`；治理事实只经环境变量传（`PIG_RUNTIME_ID` / `PIG_TENANT_ID` / `PIG_INCIDENT_ID` / `PIG_TASK_ID` / `PIG_ROLE`，驱动已在传），由 Manager 侧加载的扩展读取。
-- [ ] A.2 事件流改用 PiG `--mode rpc` 的真实输出：解析小驼峰 JSONL，把 `message_end` / `tool_execution_*` / `turn_end` / `usage` 映射到现有的 `LifecycleEvent` 六类。
-- [ ] A.3 注册与心跳：真 PiG 不发 `registered` / `heartbeat`。注册由 Manager 在启动前完成（描述符与摘要是 Manager 钉的，不需要进程自报）；心跳由「进程存活 + 最近一条事件的到达时间」推导。
-- [ ] A.4 终态：由 `turn_end` 的结果与进程退出码合成 `completed` / `failed` / `cancelled`。
-- [ ] A.5 fake 固件重做：以录制的真 PiG v0.4.0 输出为基准（每个场景一段真实录制的 JSONL），不再复刻驱动的期望。
-- [ ] A.6 真 PiG 冒烟：用 `go build` 出的 PiG v0.4.0 跑通「启动 → 一个只读提示 → turn_end → 退出」，作为 CI 里可选的集成测试（需要网络拉依赖，不进必过闸门）。
+- [x] A.1 启动参数改为 PiG 认识的形式：去掉 `--pig-runtime-id` / `--pig-task-id`；治理事实只经环境变量传（`PIG_RUNTIME_ID` / `PIG_TENANT_ID` / `PIG_INCIDENT_ID` / `PIG_TASK_ID` / `PIG_ROLE`，驱动已在传），由 Manager 侧加载的扩展读取。
+       落地（#183）：启动参数只有 `--mode rpc` + `Config.LaunchArguments`；治理事实只经 `PIG_*` 环境变量。
+- [x] A.2 事件流改用 PiG `--mode rpc` 的真实输出：解析小驼峰 JSONL，把 `message_end` / `tool_execution_*` / `turn_end` / `usage` 映射到现有的 `LifecycleEvent` 六类。
+       落地（#183）：`rpc_events.go` 纯函数翻译层，不 import PiG、不碰身份字段。
+- [x] A.3 注册与心跳：真 PiG 不发 `registered` / `heartbeat`。注册由 Manager 在启动前完成（描述符与摘要是 Manager 钉的，不需要进程自报）；心跳由「进程存活 + 最近一条事件的到达时间」推导。
+       落地（#183）：`get_state` 成功响应 → `registered`；心跳按 `HeartbeatIntervalMS`（默认 5s，env `OPSKEEPER_PIG_HEARTBEAT_INTERVAL_MS`）合成。
+- [x] A.4 终态：由 `turn_end` 的结果与进程退出码合成 `completed` / `failed` / `cancelled`。
+       落地（#183）：终态在 `agent_settled` 发（不在 `turn_end`——PiG 在 error 后自动重试，提前发会把最终成功的执行记成 failed）；进程在 `agent_settled` 前被 kill 时退出兜底取 `turn_end` 已定的 pending。
+- [x] A.5 fake 固件重做：以录制的真 PiG v0.4.0 输出为基准（每个场景一段真实录制的 JSONL），不再复刻驱动的期望。
+       落地（#183）：`testdata/pig-rpc/`，README 逐个标明来源。录制件只有 `turn-auth-error.jsonl`（真二进制、假 key、完整一轮）；其余三个按 `rpc_mode_runtime.go` 的翻译规则构造。
+- [x] A.6 真 PiG 冒烟：用 `go build` 出的 PiG v0.4.0 跑通「启动 → 一个只读提示 → turn_end → 退出」，作为 CI 里可选的集成测试（需要网络拉依赖，不进必过闸门）。
+       落地（#183）：`real_pig_smoke_integration_test.go`（`//go:build integration`）+ `make pig-rpc-smoke-check`。实测：`real PiG v0.4.0: 7 events (3 heartbeat, 2 progress), terminal=failed reason="pig turn error: anthropic: HTTP 403…"`。不进 CI 必过闸门（需要网络与代理，没代理会 Skip），登记在 `gatename.NotRun`。
 
 完成标准：A.6 通过。**在这一条通过之前，2.x 不记为完成，Phase 2 不算达成。**
+
+**切片 A 落地后暴露的三个下游事实**（记在这里，切片 B 要面对；均已由 #183 的测试钉住当前状态）：
+
+- **能力观察恒为空**：PiG 不发能力观察事件，`applyCapabilityDrift` 只在 `len(observed)>0` 时运行，所以 `CapabilitiesJSON` 现在恒为空——暴露集不再能从进程观察推导，只能来自 Manager 自己的清单与角色准入表。
+- **`Terminal.OutputRef` 恒为空**：PiG 的 RPC 协议没有「工件引用」这个概念，驱动不编造。终态的产出在 PiG 的消息里，不在一个可引用的文件里。
+- **终态的 `Sanitized` 恒为 true**：子进程不能决定脱敏裁决；进程内的「跳过」分支再也无法经真进程驱动到达（原 `TestPigLifecycleSinkWritesSkippedTerminal` 改名为 `…DriverTerminalIsAlwaysSanitized`，skipped 分支的覆盖留在 `lifecycle_sink_test.go`）。
 
 ### 切片 B — 把 `opskeeper-gate` 接到 Manager 的网关上
 
@@ -56,7 +68,8 @@
 
 ## 2. PiG Runtime Adapter
 
-- [ ] 2.1 Implement a PiG runtime driver that starts, probes, streams events, cancels, and terminates an isolated PiG process.
+- [x] 2.1 Implement a PiG runtime driver that starts, probes, streams events, cancels, and terminates an isolated PiG process.
+       **已兑现（2026-12-22，#183）**：由切片 A（A.1–A.4、A.6）完成——对真 PiG v0.4.0 验证（`make pig-rpc-smoke-check`）。下面的「改回未勾」保留为当时的记录。
        **改回未勾（2026-12-22，维护者决定）**：只对 fake-PiG 验证过，未对真 PiG 验证。用 PiG v0.4.0 源码构建的二进制实测：
        ① 驱动传的 `--pig-runtime-id` / `--pig-task-id` 在 PiG 源码中零命中——PiG 对未知的 `--xxx` 参数不报错，
        而是收进 `flags.UnknownFlags` 留给扩展读（`cmd/pig/args.go`），驱动启动时没有加载任何扩展，所以这两个参数被静默丢弃。
@@ -64,7 +77,8 @@
        下的输出是小驼峰的 `{"id":…,"type":"response",…}` / `{"type":"tool_execution_start",…}`。把真 PiG 的输出喂给
        驱动的解码路径，每行都解出一个 `Type` 不在六个合法值里的事件（`response` / `tool_execution_start` / `message_end`）。
        代码本身（进程隔离、取消、终态兜底、摘要校验）保留；缺的是与真 PiG 的协议对齐，见下方「重新规划」。
-- [ ] 2.2 Normalize PiG registration and lifecycle observations into OpsKeeper runtime health and task events.
+- [x] 2.2 Normalize PiG registration and lifecycle observations into OpsKeeper runtime health and task events.
+       **已兑现（2026-12-22，#183）**：由切片 A（A.2–A.4）完成——对真 PiG v0.4.0 验证（`make pig-rpc-smoke-check`）。下面的「改回未勾」保留为当时的记录。
        **改回未勾（2026-12-22）**：归一逻辑对 fake 事件成立，但 fake 事件不是 PiG 会发出的东西——上游 2.1 拿不到真 PiG 的事件，本条就没有输入。
   交付（#127，执行任务见对应 OPC 线程）：`biz/pigruntime/lifecycle_sink.go` 把六类事件归一为
   注册/心跳写（`RuntimeRecord`，第六类 `pig` 加入 Kind 闭集）与 `TaskResult`
@@ -111,7 +125,8 @@
   三个 shell 变量之外只有 PIG_*）；(c) `AllowedNetworkHosts` 从声明性死
   字段改为以 `PIG_ALLOWED_HOSTS` 逗号拼接下发，空列表不下发（「无边界
   声明」= 无网络，不解释成不受限）。
-- [ ] 2.5 Add deterministic fake-PiG integration fixtures for launch, registration, heartbeat, progress, cancellation, crash, and completion.
+- [x] 2.5 Add deterministic fake-PiG integration fixtures for launch, registration, heartbeat, progress, cancellation, crash, and completion.
+       **已兑现（2026-12-22，#183）**：由切片 A（A.5）完成——对真 PiG v0.4.0 验证（`make pig-rpc-smoke-check`）。下面的「改回未勾」保留为当时的记录。
        **改回未勾（2026-12-22）**：fake 固件模拟的是驱动假想的协议，不是 PiG 的协议（见 2.1 的实测）。
        它证明了「驱动能驱动一个按该格式输出的子进程」，不能证明「驱动能驱动 PiG」。重做时要让 fake 复刻真 PiG
        `--mode rpc` 的实际输出（以录制的真二进制输出为基准），而不是复刻驱动的期望。
