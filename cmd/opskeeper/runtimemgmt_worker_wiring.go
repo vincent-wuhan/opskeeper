@@ -37,6 +37,7 @@ import (
 	agentteamsstate "github.com/vincent-wuhan/opskeeper/core/manager/biz/agentteams/state"
 	managerbizdemo "github.com/vincent-wuhan/opskeeper/core/manager/biz/demo"
 	bizruntimemgmt "github.com/vincent-wuhan/opskeeper/core/manager/biz/runtimemgmt"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/runtimemgmt/workspace"
 	runtimemgmtstore "github.com/vincent-wuhan/opskeeper/core/manager/data/runtimemgmt/store"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
@@ -80,22 +81,31 @@ const (
 const KindRuntimeInventorySnapshot = "read_only.runtime_inventory_snapshot"
 
 // RuntimeInventorySnapshotHandler 执行 inventory 投影序列化：读
-// runtimemgmt_runtimes 全表（+ 惰性健康推导），写 <task-id>.json 到
-// 输出目录，OutputRef/OutputDigest/OutputSize 经 Reporter 回填。
+// runtimemgmt_runtimes 全表（+ 惰性健康推导），快照写进**该任务自己的工作区**
+// 的 output 分区（<输出目录>/<task-id>/output/<task-id>.json，任务 3.2），
+// OutputRef/Digest/Size 经 Reporter 回填。执行期间持有工作区的认领锁、结束时
+// 归还；持有者名是 claimHolder，排障时从工作区元数据里能看到是哪个 runtime
+// 在占着它。
 // safety=read_only：无副作用、无凭据路径（注册表是控制面自持有数据）。
 type RuntimeInventorySnapshotHandler struct {
 	db        *gorm.DB
 	outputDir string
-	nowFn     func() time.Time
+	// claimHolder 是取工作区锁时登记的持有者名（装配时给 runtime id）。
+	claimHolder string
+	nowFn       func() time.Time
 }
 
-// NewRuntimeInventorySnapshotHandler 构造。nowFn 缺省 time.Now（快照的
-// generated_at 与健康推导时刻）。
-func NewRuntimeInventorySnapshotHandler(db *gorm.DB, outputDir string) *RuntimeInventorySnapshotHandler {
+// NewRuntimeInventorySnapshotHandler 构造。outputDir 为空时取默认值；
+// claimHolder 为空时用 "inventory-snapshot"——总得有个名字，否则元数据里
+// 记下的持有者是空串，和一个没人持有的工作区分不开。nowFn 缺省 time.Now。
+func NewRuntimeInventorySnapshotHandler(db *gorm.DB, outputDir string, claimHolder string) *RuntimeInventorySnapshotHandler {
 	if outputDir == "" {
 		outputDir = runtimeTaskOutputDirDef
 	}
-	return &RuntimeInventorySnapshotHandler{db: db, outputDir: outputDir, nowFn: time.Now}
+	if claimHolder == "" {
+		claimHolder = "inventory-snapshot"
+	}
+	return &RuntimeInventorySnapshotHandler{db: db, outputDir: outputDir, claimHolder: claimHolder, nowFn: time.Now}
 }
 
 // Matches 只认本 kind。
@@ -137,6 +147,20 @@ func (h *RuntimeInventorySnapshotHandler) Execute(ctx context.Context, task mode
 	if h == nil || h.db == nil {
 		return errors.New("inventory snapshot handler not wired")
 	}
+	// 任务 3.2：这个任务的输出落在它自己的工作区里。先建、再取锁——
+	// 拿不到锁说明另一个 worker 正在同一个工作区里干活，这里返回错误
+	// 让任务层按它的策略处理（等待 / 换 runtime / 拒绝），而不是两个
+	// worker 往同一个目录里写。
+	ws, err := workspace.Create(h.outputDir, task.TaskID)
+	if err != nil {
+		return fmt.Errorf("inventory snapshot: workspace: %w", err)
+	}
+	lock, err := ws.Claim(h.claimHolder)
+	if err != nil {
+		return fmt.Errorf("inventory snapshot: workspace claim: %w", err)
+	}
+	defer func() { _ = lock.Release() }()
+
 	var recs []model.RuntimeRecord
 	if err := h.db.WithContext(ctx).Order("runtime_id asc").Find(&recs).Error; err != nil {
 		return err
@@ -161,10 +185,7 @@ func (h *RuntimeInventorySnapshotHandler) Execute(ctx context.Context, task mode
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(h.outputDir, 0o755); err != nil {
-		return err
-	}
-	ref := filepath.Join(h.outputDir, task.TaskID+".json")
+	ref := filepath.Join(ws.Areas()[workspace.AreaOutput], task.TaskID+".json")
 	if err := os.WriteFile(ref, payload, 0o644); err != nil {
 		return err
 	}
@@ -671,7 +692,7 @@ func assembleRuntimeTaskWorkers(
 	asm := &RuntimeTaskWorkers{}
 	if enabled[workerNameManager] {
 		handlers := []bizruntimemgmt.TaskHandler{
-			NewRuntimeInventorySnapshotHandler(db, runtimeTaskOutputDirEnvDefault(env)),
+			NewRuntimeInventorySnapshotHandler(db, runtimeTaskOutputDirEnvDefault(env), bizruntimemgmt.FormatWorkerID(workerNameManager)),
 		}
 		if previewExecutor != nil {
 			handlers = append(handlers, NewRepairPreviewTaskHandler(
