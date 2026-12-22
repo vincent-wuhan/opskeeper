@@ -106,6 +106,11 @@ type LaunchRequest struct {
 	MaxEvents       int
 	AllowedTools    []string
 	HeartbeatWindow time.Duration
+	// Prompt 是本轮要送进 PiG 的提示词。驱动在就绪探针通过后以
+	// `{"type":"prompt","message":<Prompt>}` 写进子进程 stdin——真 PiG
+	// 的 stdin 立即 EOF 即 exit 0 零输出，所以没有它 Launch 就是一个
+	// 什么都不做的进程。必填：Launch 对空提示词返回 ErrInvalidContract。
+	Prompt string
 }
 
 // LifecycleEvent 是运行时向 Manager 上报的 append-only 观察。
@@ -119,6 +124,11 @@ type LifecycleEvent struct {
 	Health       *HealthReport
 	Capabilities []CapabilityObservation
 	Terminal     *TerminalResult
+	// Detail 是进度与终态事件的说明文本：PiG 拒绝了哪条命令、调了哪个
+	// 工具、turn_end 的 stopReason、失败的 errorMessage。它是证据不是
+	// 契约——归一层不读它，下游不应用它做决策；没有它，PiG 的
+	// `success:false` 响应与无法识别的事件就只能在读取循环里被静默丢掉。
+	Detail string
 }
 
 // LifecycleEventType 枚举运行时必须归一化的事件类型。

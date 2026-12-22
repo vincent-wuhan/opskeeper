@@ -565,6 +565,20 @@ integration-check: ## integration build tag 下的全部测试（默认 go test 
 	go test -tags=integration ./cmd/opskeeper/ -count=1
 	@echo "integration-check: every test behind //go:build integration has run against a real MySQL"
 
+# pig-rpc-smoke-check 是 pig-runtime-adapter 切片 A.6 的完成标准：从依赖里
+# 构建真的 PiG 二进制，证明进程驱动能驱动真 PiG，而不只是驱动一个复刻了
+# 驱动期望的 fake。不进 CI 的必过闸门：构建要拉 Go 工具链与 PiG 的依赖
+# （需要能访问模块代理的网络），产物几十 MB，单次十几秒。它靠环境而不是
+# 靠标签来跳过——没设 HTTPS_PROXY 时整个测试 Skip 而不是失败，所以若把它
+# 悄悄放进 CI，它会在没有代理的 runner 上静默变绿。登记在
+# scripts/internal/gatename/exempt.go 的 NotRun 里，理由写在那里。
+.PHONY: pig-rpc-smoke-check
+pig-rpc-smoke-check: ## 真 PiG 冒烟：构建 PiG 并驱动它跑完一轮（需要 HTTPS_PROXY）
+	@test -n "$(HTTPS_PROXY)$(https_proxy)" || { \
+		echo "pig-rpc-smoke-check: set HTTPS_PROXY to a proxy that can reach the Go module proxy"; \
+		exit 2; }
+	cd core/manager && GOWORK=off go test -tags=integration ./biz/pigruntime/ -run TestRealPiGSmoke -count=1 -v
+
 # VictoriaMetrics 契约的集成层：真跑单机 VictoriaMetrics + 真 PromQL 模板，
 # 一方 promquery 客户端与插件 vmclient 客户端跑同一组表达式，结果按 ±0 比对。
 #

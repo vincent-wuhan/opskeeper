@@ -610,7 +610,20 @@ func check(root string) error {
 	// tag that the newly wired command did not name. Both are invisible to
 	// every other check here, because every other check asks whether a target
 	// is wired -- not whether the tests inside it are compiled at all.
-	if err := checkBuildTagCoverage(root, string(makefile), reachableTargets(string(makefile), invoked)); err != nil {
+	// Build-tag coverage also counts the targets recorded in gatename.NotRun:
+	// those run by hand *on purpose*, with the reason written beside them, and
+	// their test commands own the gated files under their package the same way
+	// a CI-reachable target's do. See coveringTestCommands in buildtag_test.go
+	// for the same rule on the test side, with a test pinning both halves.
+	// Without this, a deliberately optional integration test cannot exist in
+	// the tree: this check would demand a CI-reachable command, and the
+	// per-push job is exactly where such a test must not go (it would skip,
+	// and a skipped check is green).
+	buildTagReachable := reachableTargets(string(makefile), invoked)
+	for target := range gatename.NotRun {
+		buildTagReachable[target] = true
+	}
+	if err := checkBuildTagCoverage(root, string(makefile), buildTagReachable); err != nil {
 		problems = append(problems, err.Error())
 	}
 

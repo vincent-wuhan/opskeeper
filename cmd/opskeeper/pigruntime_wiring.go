@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -32,6 +33,11 @@ const (
 	envPigRuntimePath    = "OPSKEEPER_PIG_RUNTIME_ARTIFACT"
 	envPigRuntimeDigest  = "OPSKEEPER_PIG_RUNTIME_ARTIFACT_DIGEST"
 	envPigRuntimeID      = "OPSKEEPER_PIG_RUNTIME_ID"
+	// envPigHeartbeatIntervalMS 覆盖驱动合成心跳的间隔（毫秒）。真 PiG
+	// 不发心跳，注册表的心跳时戳全靠驱动合成；默认取包内
+	// DefaultHeartbeatIntervalMS（5000），只在需要更快看到健康推进的
+	// 环境（测试、低延迟健康探针）才需要设。非数字或负数是装配错误。
+	envPigHeartbeatIntervalMS = "OPSKEEPER_PIG_HEARTBEAT_INTERVAL_MS"
 )
 
 // PigRuntimeAssembly 是一次成功装配的句柄。nil 字段全部合法；Close 幂等。
@@ -81,13 +87,23 @@ func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly,
 		return nil, fmt.Errorf("pig runtime enabled but %s / %s / %s are incomplete",
 			envPigRuntimePath, envPigRuntimeDigest, envPigRuntimeID)
 	}
+	heartbeatInterval := 0
+	if raw := strings.TrimSpace(env(envPigHeartbeatIntervalMS)); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return nil, fmt.Errorf("pig runtime: %s must be a non-negative integer, got %q",
+				envPigHeartbeatIntervalMS, raw)
+		}
+		heartbeatInterval = parsed
+	}
 	config := pigruntime.Config{
-		Enabled:         true,
-		Mode:            pigruntime.ModeExecutable,
-		PinnedArtifact:  artifact,
-		ArtifactDigest:  digest,
-		HeartbeatWindow: 30,
-		LaunchTimeoutMS: 30_000,
+		Enabled:             true,
+		Mode:                pigruntime.ModeExecutable,
+		PinnedArtifact:      artifact,
+		ArtifactDigest:      digest,
+		HeartbeatWindow:     30,
+		LaunchTimeoutMS:     30_000,
+		HeartbeatIntervalMS: heartbeatInterval,
 	}
 	// 首切片身份策略：工件摘要即发布身份——版本取摘要前 12 位；能力
 	// 摘要取首切片固定只读清单（pig.host.status → opskeeper.host.status）

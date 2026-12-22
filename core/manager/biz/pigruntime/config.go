@@ -1,6 +1,9 @@
 package pigruntime
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Mode 表示固定工件形态：PiG 可执行文件或 Piglet 包。
 type Mode string
@@ -24,7 +27,20 @@ type Config struct {
 	HostWrite        bool
 	DirectCredential bool
 	LaunchArguments  []string
+	// HeartbeatIntervalMS 是驱动合成心跳的间隔。真 PiG 不发
+	// heartbeat，下游的健康判定（lifecycle_sink 的 LastHeartbeatAt、
+	// Health 的超期判断）需要一条按时间推进的心跳，所以驱动在进程
+	// 存活时按此间隔合成。默认 5000：远小于 HeartbeatWindow 的生产值
+	// 30s，一次丢帧不会被判超期；又远大于一行 JSONL 的处理耗时，
+	// 不会在事件密集时刷屏——事件到达本身也会刷新心跳，定时器只
+	// 负责「进程活着但沉默」的那段（模型思考、工具执行中）。0 表示
+	// 取默认值；负数拒绝。
+	HeartbeatIntervalMS int
 }
+
+// DefaultHeartbeatIntervalMS 是 HeartbeatIntervalMS 为 0 时的取值。
+// 理由见字段注释。
+const DefaultHeartbeatIntervalMS = 5000
 
 // ErrDisabled 表示 PiG 未显式启用。
 var ErrDisabled = errors.New("pigruntime: runtime is not enabled")
@@ -36,10 +52,19 @@ func (c Config) Validate() error {
 	}
 	if !c.Mode.Valid() || c.PinnedArtifact == "" || !IsDigest(c.ArtifactDigest) ||
 		c.HeartbeatWindow <= 0 || c.LaunchTimeoutMS <= 0 ||
+		c.HeartbeatIntervalMS < 0 ||
 		c.AmbientDiscovery || c.ProviderOverride || c.HostWrite || c.DirectCredential {
 		return ErrInvalidContract
 	}
 	return nil
+}
+
+// heartbeatInterval 返回合成心跳的间隔，0 取默认值。
+func (c Config) heartbeatInterval() time.Duration {
+	if c.HeartbeatIntervalMS == 0 {
+		return DefaultHeartbeatIntervalMS * time.Millisecond
+	}
+	return time.Duration(c.HeartbeatIntervalMS) * time.Millisecond
 }
 
 // Valid 判断工件形态是否在闭集内。
