@@ -1,5 +1,52 @@
 # Tasks: pig-runtime-adapter
 
+## 重新规划（2026-12-22）——先让驱动能驱动 PiG，再谈它上面的每一层
+
+**为什么重排。** 2.1 / 2.2 / 2.5 此前记为已交付，实际只对 fake-PiG 验证过。用 PiG v0.4.0 源码构建真二进制实测：
+
+- 驱动传的 `--pig-runtime-id` / `--pig-task-id`：PiG 源码零命中。PiG 对未知的 `--xxx` 参数不报错，收进 `flags.UnknownFlags` 留给扩展读（`cmd/pig/args.go`）；驱动启动时没有加载扩展，所以这两个参数被静默丢弃。
+- 驱动解析的 JSONL 事件是首字母大写、无 json 标签的 `{"Sequence":1,"Type":"registered"}`；真 PiG `--mode rpc` 的输出是小驼峰的 `{"id":…,"type":"response",…}`、`{"type":"tool_execution_start",…}`、`{"type":"message_end",…}`。把真输出喂给驱动的解码路径，每行都解出一个 `Type` 不在六个合法值里的事件。
+- fake 固件复刻的是驱动的期望，不是 PiG 的协议。它证明「驱动能驱动一个按该格式输出的子进程」，不证明「驱动能驱动 PiG」。
+
+**已有的、可以直接用的**（调查中确认，不是新发现的需求）：
+
+- PiG 在每次工具运行前发出 `tool_call` 事件，监听方返回 `{"block": true, "reason": …}` 即可阻止执行。
+- `core/pig/extensions/opskeeper-gate` 已经在用这个事件：把调用经 unix socket 送到宿主裁决，连不上宿主即拒绝（失败闭合）。它现在挂的宿主是 **edge** 节点进程。
+- `core/wire` 的 `GateRequest` / `GateVerdict` 是两平面共享的协议类型，Manager 可以直接用。
+- `ToolGateway`（3.x）本体已写完并有失败闭合矩阵，它缺的只是一个把调用送进来的上游。
+
+**新的顺序。** 三个切片，后者依赖前者；4.x–8.x 全部排在它们之后，原文保留。
+
+### 切片 A — 对齐真 PiG 的进程协议（替代原 2.1 / 2.2 / 2.5）
+
+- [ ] A.1 启动参数改为 PiG 认识的形式：去掉 `--pig-runtime-id` / `--pig-task-id`；治理事实只经环境变量传（`PIG_RUNTIME_ID` / `PIG_TENANT_ID` / `PIG_INCIDENT_ID` / `PIG_TASK_ID` / `PIG_ROLE`，驱动已在传），由 Manager 侧加载的扩展读取。
+- [ ] A.2 事件流改用 PiG `--mode rpc` 的真实输出：解析小驼峰 JSONL，把 `message_end` / `tool_execution_*` / `turn_end` / `usage` 映射到现有的 `LifecycleEvent` 六类。
+- [ ] A.3 注册与心跳：真 PiG 不发 `registered` / `heartbeat`。注册由 Manager 在启动前完成（描述符与摘要是 Manager 钉的，不需要进程自报）；心跳由「进程存活 + 最近一条事件的到达时间」推导。
+- [ ] A.4 终态：由 `turn_end` 的结果与进程退出码合成 `completed` / `failed` / `cancelled`。
+- [ ] A.5 fake 固件重做：以录制的真 PiG v0.4.0 输出为基准（每个场景一段真实录制的 JSONL），不再复刻驱动的期望。
+- [ ] A.6 真 PiG 冒烟：用 `go build` 出的 PiG v0.4.0 跑通「启动 → 一个只读提示 → turn_end → 退出」，作为 CI 里可选的集成测试（需要网络拉依赖，不进必过闸门）。
+
+完成标准：A.6 通过。**在这一条通过之前，2.x 不记为完成，Phase 2 不算达成。**
+
+### 切片 B — 把 `opskeeper-gate` 接到 Manager 的网关上
+
+- [ ] B.1 Manager 侧起裁决服务，监听 unix socket，收 `wire.GateRequest`、回 `wire.GateVerdict`；把 PiG 子进程的 `OPSKEEPER_GATE_SOCKET` 指向它。（实现取「Manager 复用 policygate」还是「新写适配器接 `ToolGateway`」两个方案之一，见下「待定」。）
+- [ ] B.2 裁决服务内调用 `ToolGateway.Admit`：把 `GateRequest` 投影成 `ToolCallRequest`（身份来自 Manager 自己的记录——任务 Launch 时钉死的 `RuntimeSemantics`，不信任进程自报）。
+- [ ] B.3 拒绝留痕：`Admit` 已经写 denied 调用行与审计行；确认 socket 断开、超时、裁决服务未起三种情况在 PiG 侧都表现为拒绝（扩展已是失败闭合，Manager 侧补测试）。
+- [ ] B.4 `ToolDispatcher` 的生产实现（原切片 C，并入此处）：放行后由谁执行工具。**需要先定「钉死的工具实现」是哪些、从哪取**——见「待定」。
+
+完成标准：一个 PiG 子进程发起的只读工具调用，经 socket → 网关七道闸 → 执行 → 结果回到 PiG；一个被策略拒绝的调用在台账里有 denied 行且 PiG 侧执行次数为零。
+
+### 切片 C — 4.x 及之后的任务重排（本切片不含新实现）
+
+- [ ] C.1 A、B 完成后，按 design.md 的 Phase 晋级门重排 4.x–8.x：Phase 2 的达成证据改为「A.6 + B 的完成标准」，再排 Phase 3。
+
+### 待定（需要维护者决定，决定后回填到 B.1 / B.4）
+
+- **裁决实现二选一**：(a) Manager 直接复用 `core/edge/policygate`——但 manager 的 go.mod 明文规定「不链接 core/edge，非测试文件 import 它是边界违规」；(b) 新写一个薄适配器把 `GateRequest` 接到 Manager 已有的 `ToolGateway`。两者裁决的输入不同（见 design.md 的对比记录）。
+- **钉死的工具实现**：放行后执行工具的那一层是哪些、从哪取。
+
+
 ## 1. Architecture and Contracts
 
 - [x] 1.1 Define the `AgentRuntimeAdapter` port, runtime descriptor, lifecycle event, health, cancellation, capability, and terminal-result contracts.
@@ -9,8 +56,16 @@
 
 ## 2. PiG Runtime Adapter
 
-- [x] 2.1 Implement a PiG runtime driver that starts, probes, streams events, cancels, and terminates an isolated PiG process.
-- [x] 2.2 Normalize PiG registration and lifecycle observations into OpsKeeper runtime health and task events.
+- [ ] 2.1 Implement a PiG runtime driver that starts, probes, streams events, cancels, and terminates an isolated PiG process.
+       **改回未勾（2026-12-22，维护者决定）**：只对 fake-PiG 验证过，未对真 PiG 验证。用 PiG v0.4.0 源码构建的二进制实测：
+       ① 驱动传的 `--pig-runtime-id` / `--pig-task-id` 在 PiG 源码中零命中——PiG 对未知的 `--xxx` 参数不报错，
+       而是收进 `flags.UnknownFlags` 留给扩展读（`cmd/pig/args.go`），驱动启动时没有加载任何扩展，所以这两个参数被静默丢弃。
+       ② 驱动期待的 JSONL 事件是首字母大写无 json 标签的 `{"Sequence":1,"Type":"registered"}`；真 PiG 在 `--mode rpc`
+       下的输出是小驼峰的 `{"id":…,"type":"response",…}` / `{"type":"tool_execution_start",…}`。把真 PiG 的输出喂给
+       驱动的解码路径，每行都解出一个 `Type` 不在六个合法值里的事件（`response` / `tool_execution_start` / `message_end`）。
+       代码本身（进程隔离、取消、终态兜底、摘要校验）保留；缺的是与真 PiG 的协议对齐，见下方「重新规划」。
+- [ ] 2.2 Normalize PiG registration and lifecycle observations into OpsKeeper runtime health and task events.
+       **改回未勾（2026-12-22）**：归一逻辑对 fake 事件成立，但 fake 事件不是 PiG 会发出的东西——上游 2.1 拿不到真 PiG 的事件，本条就没有输入。
   交付（#127，执行任务见对应 OPC 线程）：`biz/pigruntime/lifecycle_sink.go` 把六类事件归一为
   注册/心跳写（`RuntimeRecord`，第六类 `pig` 加入 Kind 闭集）与 `TaskResult`
   终态写（脱敏三态保守映射：applied / skipped+notes / 拒绝持久化，双闸不
@@ -56,9 +111,14 @@
   三个 shell 变量之外只有 PIG_*）；(c) `AllowedNetworkHosts` 从声明性死
   字段改为以 `PIG_ALLOWED_HOSTS` 逗号拼接下发，空列表不下发（「无边界
   声明」= 无网络，不解释成不受限）。
-- [x] 2.5 Add deterministic fake-PiG integration fixtures for launch, registration, heartbeat, progress, cancellation, crash, and completion.
+- [ ] 2.5 Add deterministic fake-PiG integration fixtures for launch, registration, heartbeat, progress, cancellation, crash, and completion.
+       **改回未勾（2026-12-22）**：fake 固件模拟的是驱动假想的协议，不是 PiG 的协议（见 2.1 的实测）。
+       它证明了「驱动能驱动一个按该格式输出的子进程」，不能证明「驱动能驱动 PiG」。重做时要让 fake 复刻真 PiG
+       `--mode rpc` 的实际输出（以录制的真二进制输出为基准），而不是复刻驱动的期望。
 
 ## 3. Governed Tool Gateway Integration
+
+> **状态（2026-12-22）**：3.1–3.5 的代码已写完并有失败闭合矩阵，保持已勾。但网关**尚无生产调用方**——`ToolCallRequest` 在生产代码里只出现在 `gateway.go` 自身，没有任何地方构造它交给网关（`NewToolGateway` / `Admit` / `Execute` 目前是 test-only 符号，见 `scripts/deadcode/ratchet_test.go` 的「诚实欠账」注）。上游由切片 B 接上；B 完成前，本节记的是「网关可用」，不是「PiG 的工具调用受网关治理」。
 
 - [x] 3.1 Translate PiG tool identities to stable OpsKeeper tool IDs and read/write/destructive classes.
   交付（执行任务见对应 OPC 线程）：
