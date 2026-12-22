@@ -31,9 +31,9 @@ var (
 	ErrConcurrencyExhausted = errors.New("pigruntime: runtime concurrency exhausted")
 )
 
-// ProcessDriver 通过固定可执行文件与 JSONL 事件流实现 AgentRuntimeAdapter。
-// 它只负责进程隔离、事件归一、取消与终态兜底；能力授权、凭据、审批和
-// 工具分发仍留在 Manager 的治理面。
+// ProcessDriver 通过固定可执行文件与 PiG `--mode rpc` 协议实现
+// AgentRuntimeAdapter。它只负责进程隔离、命令下发、事件翻译、取消与终态
+// 兜底；能力授权、凭据、审批和工具分发仍留在 Manager 的治理面。
 type ProcessDriver struct {
 	config     Config
 	descriptor RuntimeDescriptor
@@ -45,14 +45,32 @@ type ProcessDriver struct {
 
 var _ AgentRuntimeAdapter = (*ProcessDriver)(nil)
 
+// abortGracePeriod 是非强杀取消写下 abort 之后、撤销执行上下文（即
+// kill 进程）之前留给 PiG 收尾的时间。PiG 收到 abort 会走完
+// turn_end(aborted) → agent_settled 再退出，实测在百毫秒内；给 5 秒是
+// 让重负载下的进程也有机会把终态事件写出来，超过就按强杀处理。
+const abortGracePeriod = 5 * time.Second
+
 type processExecution struct {
 	taskID        string
 	cancel        context.CancelFunc
 	command       *exec.Cmd
 	events        chan LifecycleEvent
+	stdin         io.WriteCloser
 	lastHeartbeat time.Time
-	terminal      bool
-	cancelled     bool
+	// terminal / cancelled 由 ProcessDriver.mu 保护：Cancel 与 pump 两个
+	// goroutine 都会读写。
+	terminal  bool
+	cancelled bool
+
+	waitOnce sync.Once
+	waitErr  error
+}
+
+// wait 等进程退出，记录退出错误，幂等。pump 在 stdout 读到 EOF 后调一次
+// 以拿到退出码给兜底终态用，defer 里再调一次是 no-op。
+func (e *processExecution) wait() {
+	e.waitOnce.Do(func() { e.waitErr = e.command.Wait() })
 }
 
 // NewProcessDriver 在启动任何任务前校验配置、描述符和固定工件摘要。
@@ -93,6 +111,13 @@ func (d *ProcessDriver) Descriptor() RuntimeDescriptor { return d.descriptor }
 // Launch 侧 ExecutionSnapshot.Validate 已拒绝沙箱不闭合的快照，这里
 // 对驱动自身持有的 Config 与 descriptor.SandboxProfile 再拦一次，
 // 双闸不互信。
+//
+// 启动参数（切片 A.1）：PiG 只认 `--mode rpc`；此前传的
+// `--pig-runtime-id` / `--pig-task-id` PiG 不认识也不报错——它把未知的
+// `--xxx` 收进 flags.UnknownFlags 留给扩展读，驱动启动时没有加载扩展，
+// 所以那两个参数被静默丢弃。治理事实只经环境变量下发
+// （processEnvironment），由 Manager 侧加载的扩展读取；身份以 Manager
+// 的记录为准，不从进程输出里读。
 func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-chan LifecycleEvent, error) {
 	if err := d.config.Validate(); err != nil {
 		return nil, err
@@ -113,7 +138,8 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 		return nil, ErrArtifactDrift
 	}
 	if request.Deadline.IsZero() || !request.Deadline.After(time.Now()) ||
-		request.MaxEvents <= 0 || request.HeartbeatWindow <= 0 {
+		request.MaxEvents <= 0 || request.HeartbeatWindow <= 0 ||
+		request.Prompt == "" {
 		return nil, ErrInvalidContract
 	}
 
@@ -133,22 +159,25 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 	d.mu.Unlock()
 
 	launchCtx, cancel := context.WithTimeout(ctx, time.Until(request.Deadline))
-	args := append([]string(nil), d.config.LaunchArguments...)
-	args = append(args,
-		"--pig-runtime-id", d.descriptor.RuntimeID,
-		"--pig-task-id", request.Semantics.TaskID,
-	)
+	args := append([]string{"--mode", "rpc"}, d.config.LaunchArguments...)
 	command := exec.CommandContext(launchCtx, d.config.PinnedArtifact, args...)
 	command.Env = d.processEnvironment(request)
 	command.Stdout = nil
 	command.Stderr = &bytes.Buffer{}
 
-	stdout, err := command.StdoutPipe()
+	stdin, err := command.StdinPipe()
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		cancel()
+		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
+	}
 	if err := command.Start(); err != nil {
+		_ = stdin.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
@@ -159,11 +188,13 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 		cancel:  cancel,
 		command: command,
 		events:  events,
+		stdin:   stdin,
 	}
 	d.mu.Lock()
 	if d.closing || len(d.active) >= d.descriptor.MaxConcurrency {
 		d.mu.Unlock()
 		_ = command.Process.Kill()
+		_ = stdin.Close()
 		cancel()
 		_ = command.Wait()
 		return nil, ErrLaunchFailed
@@ -213,7 +244,11 @@ func (d *ProcessDriver) Health(context.Context) (HealthReport, error) {
 	}, nil
 }
 
-// Cancel 请求取消指定任务；Force 时直接终止进程，否则先撤销执行上下文。
+// Cancel 请求取消指定任务；Force 时直接终止进程，否则先往 PiG 的 stdin
+// 写 abort 命令——PiG 收到后会走完 turn_end(aborted) → agent_settled 自己
+// 退出，终态是 cancelled 而不是被 kill 后的「exited without terminal
+// event」。写完 abort 等待 abortGracePeriod，进程仍不退再撤销执行上下文
+// （即 kill），兜底仍由 pump 的退出路径合成 cancelled。
 func (d *ProcessDriver) Cancel(_ context.Context, request CancellationRequest) (CancellationResult, error) {
 	if request.RuntimeID != d.descriptor.RuntimeID || request.TaskID == "" {
 		return CancellationResult{}, ErrInvalidContract
@@ -232,7 +267,9 @@ func (d *ProcessDriver) Cancel(_ context.Context, request CancellationRequest) (
 	if request.Force {
 		_ = execution.command.Process.Kill()
 	} else {
-		execution.cancel()
+		d.writeCommand(execution, map[string]any{"type": rpcCommandAbort, "id": rpcAbortID})
+		// 宽限期后仍存活就按上下文取消处理（exec.CommandContext 会 kill）。
+		time.AfterFunc(abortGracePeriod, execution.cancel)
 	}
 	d.mu.Unlock()
 	return CancellationResult{State: CancellationTerminalPending, TerminatedProcess: request.Force, Reason: request.Reason}, nil
@@ -254,6 +291,32 @@ func (d *ProcessDriver) Close() error {
 	}
 	d.mu.Unlock()
 	return nil
+}
+
+// 驱动会往 PiG stdin 写的三条命令的 id。get_state 是就绪探针，prompt 送
+// 提示词，abort 取消当前轮（rpc_types.go RPCPromptCommand / RPCAbortCommand）。
+const (
+	rpcCommandAbort = "abort"
+	rpcProbeID      = "opskeeper-probe"
+	rpcPromptID     = "opskeeper-prompt"
+	rpcAbortID      = "opskeeper-abort"
+)
+
+// writeCommand 往 PiG stdin 写一条 JSONL 命令。pump goroutine 在等待探针
+// 响应期间独占 stdin；Cancel 的 abort 与 pump 的 prompt 不会同时写——
+// Cancel 持有 d.mu 时 execution 还没就绪（没发过 prompt）的话，pump
+// 此刻阻塞在读 stdout，没有写在飞中的命令。写失败只能记下：stdin 断了
+// 说明进程已走，终态由退出路径兜底。
+func (d *ProcessDriver) writeCommand(execution *processExecution, payload map[string]any) {
+	if execution.stdin == nil {
+		return
+	}
+	line, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	_, _ = execution.stdin.Write(line)
 }
 
 func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
@@ -285,9 +348,28 @@ func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
 	return values
 }
 
+// pump 是一次执行的读取循环：下发探针与提示词、翻译每一行 stdout、合成
+// 心跳、在进程退出时兜底终态。
+//
+// 时序（切片 A）：
+//
+//  1. 进程起来立刻写 get_state 就绪探针。PiG 对 stdin 立即 EOF 的反应是
+//     exit 0 零输出，所以 stdin 必须在进程的整个生命周期内保持打开——
+//     这里只写命令，不关 stdin，关闭留给 defer。
+//  2. 收到 get_state 的成功响应 → 翻译层给出 registered → 驱动填身份后
+//     发出，然后写 prompt。「进程起来了但还没准备好读命令」在这个顺序下
+//     不会表现为事件丢失。
+//  3. 之后每行经 translateRPCLine 翻译；JSON 损坏的行按流无效 fail
+//     closed，不认识的事件类型只计数继续读。
+//  4. 心跳：真 PiG 不发。每行输出到达、以及每隔 HeartbeatIntervalMS
+//     进程仍存活，都合成一条。
+//  5. stdout 读到 EOF → 等进程退出 → 没发过终态就兜底：先取翻译层已
+//     定的 pending（turn_end(aborted) 之后被 kill 的情况），再按
+//     launchCtx / 退出码判 cancelled / failed。
 func (d *ProcessDriver) pump(execution *processExecution, stdout io.Reader, launchCtx context.Context, request LaunchRequest) {
 	defer func() {
-		_ = execution.command.Wait()
+		execution.wait()
+		_ = execution.stdin.Close()
 		d.mu.Lock()
 		delete(d.active, execution.taskID)
 		d.mu.Unlock()
@@ -295,79 +377,171 @@ func (d *ProcessDriver) pump(execution *processExecution, stdout io.Reader, laun
 		close(execution.events)
 	}()
 
-	scanner := bufio.NewScanner(stdout)
+	lines := make(chan []byte)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(lines)
+		defer close(readerDone)
+		reader := bufio.NewReader(stdout)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				select {
+				case lines <- line:
+				case <-launchCtx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	d.writeCommand(execution, map[string]any{"type": rpcCommandProbe, "id": rpcProbeID})
+
+	state := &rpcStreamState{}
 	sequence := int64(0)
-	for scanner.Scan() {
-		var event LifecycleEvent
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "invalid JSONL event")
-			return
-		}
+	promptSent := false
+	heartbeat := time.NewTicker(d.config.heartbeatInterval())
+	defer heartbeat.Stop()
+
+	emit := func(event LifecycleEvent) bool {
 		sequence++
-		if event.Sequence <= 0 {
-			event.Sequence = sequence
-		}
-		if event.Sequence < sequence {
-			d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "event sequence regressed")
-			return
-		}
-		sequence = event.Sequence
+		event.Sequence = sequence
 		event.RuntimeID = d.descriptor.RuntimeID
 		event.TenantID = request.Semantics.TenantID
 		event.TaskID = request.Semantics.TaskID
-		if event.OccurredAt.IsZero() {
-			event.OccurredAt = time.Now().UTC()
-		} else {
-			event.OccurredAt = event.OccurredAt.UTC()
+		event.OccurredAt = time.Now().UTC()
+		if event.Terminal != nil {
+			event.Terminal.CompletedAt = event.OccurredAt
 		}
 		if err := event.Validate(); err != nil {
-			d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "event failed contract validation")
-			return
+			d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed,
+				fmt.Sprintf("%v: %s", ErrEventStreamInvalid, err.Error()))
+			return false
 		}
 		if event.Type.Terminal() {
 			d.mu.Lock()
 			execution.terminal = true
 			d.mu.Unlock()
 		}
-		if event.Type == LifecycleEventHeartbeat {
+		if event.Type == LifecycleEventHeartbeat || event.Type == LifecycleEventRegistered {
 			d.mu.Lock()
 			execution.lastHeartbeat = event.OccurredAt
 			d.mu.Unlock()
 		}
 		select {
 		case execution.events <- event:
+			return true
 		case <-launchCtx.Done():
-			d.emitExitTerminal(execution, launchCtx, request)
-			return
+			d.emitExitTerminal(execution, launchCtx, request, state)
+			return false
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		if launchCtx.Err() != nil {
-			d.emitExitTerminal(execution, launchCtx, request)
-			return
-		}
-		d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "stdout stream failed")
-		return
+
+	synthesizeHeartbeat := func() bool {
+		return emit(LifecycleEvent{
+			Type:   LifecycleEventHeartbeat,
+			Health: &HealthReport{Status: HealthHealthy, ActiveExecutions: 1},
+		})
 	}
-	d.mu.RLock()
-	terminal := execution.terminal
-	d.mu.RUnlock()
-	if !terminal {
-		d.emitExitTerminal(execution, launchCtx, request)
+
+	for {
+		select {
+		case <-launchCtx.Done():
+			d.emitExitTerminal(execution, launchCtx, request, state)
+			<-readerDone
+			return
+		case <-heartbeat.C:
+			if !synthesizeHeartbeat() {
+				<-readerDone
+				return
+			}
+		case line, ok := <-lines:
+			if !ok {
+				// stdout 关闭不等于进程已退出：先等到 Wait 拿退出码，兜底
+				// 终态才带得上 exit status。
+				<-readerDone
+				execution.wait()
+				d.emitExitTerminal(execution, launchCtx, request, state)
+				return
+			}
+			result := translateRPCLine(state, line)
+			if result.invalid {
+				d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed,
+					fmt.Sprintf("%v: line is not a JSON object", ErrEventStreamInvalid))
+				<-readerDone
+				return
+			}
+			if result.unknown {
+				// 不认识的事件类型：留一条进度证据，不判失败。PiG 随版本
+				// 加事件类型，驱动不能因此拒掉整个进程。
+				if !emit(LifecycleEvent{Type: LifecycleEventProgress,
+					Detail: "unrecognised pig event: " + strings.TrimSpace(string(line))}) {
+					<-readerDone
+					return
+				}
+				continue
+			}
+			for _, event := range result.events {
+				if event.Type == LifecycleEventRegistered {
+					// 就绪：探针响应合成注册，紧接着送提示词。
+					event.Health = &HealthReport{Status: HealthHealthy, ActiveExecutions: 1}
+				}
+				if !emit(event) {
+					<-readerDone
+					return
+				}
+				if event.Type == LifecycleEventRegistered && !promptSent {
+					d.writeCommand(execution, map[string]any{
+						"type": rpcCommandPrompt, "id": rpcPromptID, "message": request.Prompt,
+					})
+					promptSent = true
+				}
+			}
+		}
 	}
 }
 
+// emitExitTerminal 是进程退出或上下文结束时的终态兜底。先看翻译层有没有
+// 已定但没等到 agent_settled 的终态（turn_end 之后进程被 kill），没有再
+// 按取消 / 退出码判。
 func (d *ProcessDriver) emitExitTerminal(
 	execution *processExecution,
 	launchCtx context.Context,
 	request LaunchRequest,
+	state *rpcStreamState,
 ) {
-	if errors.Is(launchCtx.Err(), context.Canceled) {
+	d.mu.RLock()
+	alreadyTerminal := execution.terminal
+	cancelled := execution.cancelled
+	d.mu.RUnlock()
+	if alreadyTerminal {
+		return
+	}
+	if pending := state.takePendingTerminal(); pending != nil {
+		if cancelled {
+			// 取消后的收尾：PiG 自己报的 stopReason 已定终态方向，但
+			// 操作员取消的事实优先记为 cancelled（aborted 本就映射到它；
+			// 若 PiG 在取消race里报了 error，取消仍是更准确的归因）。
+			pending.State = TerminalCancelled
+			pending.FailureReason = "PiG process cancelled"
+		}
+		d.emitTerminalEvent(execution, launchCtx, request,
+			LifecycleEvent{Type: terminalTypeOf(pending.State), Terminal: pending})
+		return
+	}
+	if errors.Is(launchCtx.Err(), context.Canceled) || cancelled {
 		d.emitTerminal(execution, launchCtx, request, LifecycleEventCancelled, "PiG process cancelled")
 		return
 	}
 	if launchCtx.Err() == nil {
-		d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "PiG process exited without terminal event")
+		reason := "PiG process exited without terminal event"
+		if execution.waitErr != nil {
+			reason = fmt.Sprintf("%s: %v", reason, execution.waitErr)
+		}
+		d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, reason)
 		return
 	}
 	d.emitTerminal(execution, launchCtx, request, LifecycleEventFailed, "PiG execution deadline exceeded")
@@ -389,6 +563,20 @@ func (d *ProcessDriver) emitTerminal(
 	if eventType == LifecycleEventCancelled {
 		terminal.State = TerminalCancelled
 	}
+	d.emitTerminalEvent(execution, launchCtx, request, LifecycleEvent{
+		Type:     eventType,
+		Terminal: &terminal,
+	})
+}
+
+// emitTerminalEvent 发出一个带 Terminal 的事件；已是终态则丢弃，保证
+// 一次执行只有一个终态。
+func (d *ProcessDriver) emitTerminalEvent(
+	execution *processExecution,
+	launchCtx context.Context,
+	request LaunchRequest,
+	event LifecycleEvent,
+) {
 	d.mu.Lock()
 	alreadyTerminal := execution.terminal
 	execution.terminal = true
@@ -396,15 +584,17 @@ func (d *ProcessDriver) emitTerminal(
 	if alreadyTerminal {
 		return
 	}
-	event := LifecycleEvent{
-		Sequence:   time.Now().UnixNano(),
-		RuntimeID:  d.descriptor.RuntimeID,
-		TenantID:   request.Semantics.TenantID,
-		TaskID:     request.Semantics.TaskID,
-		Type:       eventType,
-		OccurredAt: terminal.CompletedAt,
-		Terminal:   &terminal,
+	event.Sequence = time.Now().UnixNano()
+	event.RuntimeID = d.descriptor.RuntimeID
+	event.TenantID = request.Semantics.TenantID
+	event.TaskID = request.Semantics.TaskID
+	event.OccurredAt = time.Now().UTC()
+	if event.Terminal != nil && event.Terminal.CompletedAt.IsZero() {
+		event.Terminal.CompletedAt = event.OccurredAt
 	}
+	// 终态事件必须尽力发出：通道满或上下文已取消都不能让消费者拿不到
+	// 终态，所以非阻塞发送；MaxEvents 的容量保证终态前至少留一个槽位
+	// （pump 在发出前会先关流）。
 	select {
 	case execution.events <- event:
 	default:

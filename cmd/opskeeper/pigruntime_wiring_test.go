@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -32,19 +31,32 @@ func newPigTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// writeFakePiGArtifact 写一个走完整生命周期的 fake-PiG 工件并返回
-// (path, digest)。事件序列与 process_driver_test.go 的 completion 夹具
-// 同款：registered → heartbeat → progress → completed。
+// fakePigGetStateResponse 是 fake 对就绪探针的应答，形状取 PiG v0.4.0
+// 的 RPCSessionState（cmd/pig/rpc_types.go）。
+const fakePigGetStateResponse = `{"id":"opskeeper-probe","type":"response","command":"get_state","success":true,"data":{"model":{"id":"fake","name":"fake","api":"faux","provider":"test-faux","input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}},"thinkingLevel":"off","isStreaming":false,"isCompacting":false,"steeringMode":"all","followUpMode":"all","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}}`
+
+// writeFakePiGArtifact 写一个按 PiG `--mode rpc` 协议走的 fake-PiG 工件
+// 并返回 (path, digest)。它读 stdin：对 get_state 应答就绪，读到 prompt
+// 后回放一段构造的正常一轮（response(prompt) → agent_start → turn_start
+// → assistant message_end(stop) → turn_end(stop) → agent_end → agent_settled）。
+// terminalJSON 已不再使用——终态由驱动从 turn_end 合成，保留参数只为
+// 少改调用点。
 func writeFakePiGArtifact(t *testing.T, terminalJSON string) (string, string) {
 	t.Helper()
 	artifact := filepath.Join(t.TempDir(), "fake-pig-completion")
+	// 回放前停 300ms：模拟真 PiG「进程活着但模型在想」的那段，让驱动的
+	// 定时心跳有机会在终态之前落一条（配合 pigEnvMapWithHeartbeat 的短
+	// 间隔）。
 	script := "#!/bin/sh\n" +
-		"now=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-		"/bin/cat <<EOF\n" +
-		`{"Sequence":1,"Type":"registered"}` + "\n" +
-		`{"Sequence":2,"Type":"heartbeat","Health":{"Status":"healthy","ActiveExecutions":1}}` + "\n" +
-		`{"Sequence":3,"Type":"progress"}` + "\n" +
-		strings.ReplaceAll(terminalJSON, "$NOW", "$now") + "\n" +
+		"while IFS= read -r line; do\n" +
+		"  case \"$line\" in\n" +
+		"    *'\"type\":\"get_state\"'*) printf '%s\\n' '" + fakePigGetStateResponse + "'\n;;\n" +
+		"    *'\"type\":\"prompt\"'*) break\n;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"/bin/sleep 0.3\n" +
+		"/bin/cat <<'EOF'\n" +
+		strings.TrimRight(fakePigCompletionTurn, "\n") + "\n" +
 		"EOF\n"
 	if err := os.WriteFile(artifact, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake pig artifact: %v", err)
@@ -56,7 +68,27 @@ func writeFakePiGArtifact(t *testing.T, terminalJSON string) (string, string) {
 	return artifact, digest
 }
 
+// fakePigCompletionTurn 是构造的正常一轮（不是录制；构造规则见
+// core/manager/biz/pigruntime/testdata/pig-rpc/README.md），与
+// turn-stop.jsonl 同形。
+const fakePigCompletionTurn = `{"id":"opskeeper-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"assistant","content":[],"api":"faux","provider":"test-faux","model":"fake","usage":{"input":1,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":1,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"timestamp":1797914305438}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"api":"faux","provider":"test-faux","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1797914306100}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"api":"faux","provider":"test-faux","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1797914306100},"toolResults":[]}
+{"type":"agent_end","messages":[],"willRetry":false}
+{"type":"agent_settled"}`
+
 func pigEnvMap(artifact, digest string) func(string) string {
+	return pigEnvMapWithHeartbeat(artifact, digest, "")
+}
+
+// pigEnvMapWithHeartbeat 同 pigEnvMap，但可指定合成心跳间隔（毫秒）。
+// fake-PiG 在毫秒内回放完整一轮，5 秒的默认间隔下终态会先于第一条
+// 心跳到达；要让注册表的 ActiveTasks 像真 PiG 那样被心跳推进，测试得
+// 把间隔缩到回放时长以下。
+func pigEnvMapWithHeartbeat(artifact, digest, heartbeatIntervalMS string) func(string) string {
 	return func(key string) string {
 		switch key {
 		case envPigRuntimeEnabled:
@@ -67,6 +99,8 @@ func pigEnvMap(artifact, digest string) func(string) string {
 			return digest
 		case envPigRuntimeID:
 			return "pig:manager-1"
+		case envPigHeartbeatIntervalMS:
+			return heartbeatIntervalMS
 		default:
 			return ""
 		}
@@ -113,9 +147,8 @@ func TestPigAssemblyRejectsDigestDrift(t *testing.T) {
 // RuntimeRecord 与 TaskResult 双双落库。
 func TestPigLifecycleNormalizationEndToEnd(t *testing.T) {
 	db := newPigTestDB(t)
-	terminal := `{"Sequence":4,"Type":"completed","Terminal":{"State":"succeeded","OutputRef":"oss://results/pig-task-1","OutputDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Sanitized":true,"CompletedAt":"$NOW"}}`
-	artifact, digest := writeFakePiGArtifact(t, terminal)
-	asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
+	artifact, digest := writeFakePiGArtifact(t, "")
+	asm, err := buildPigRuntime(db, pigEnvMapWithHeartbeat(artifact, digest, "100"))
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
 	}
@@ -136,6 +169,7 @@ func TestPigLifecycleNormalizationEndToEnd(t *testing.T) {
 		MaxEvents:       16,
 		AllowedTools:    []string{"opskeeper.host.status"},
 		HeartbeatWindow: time.Second,
+		Prompt:          "summarise the incident",
 	}
 	events, err := asm.Driver.Launch(t.Context(), request)
 	if err != nil {
@@ -189,17 +223,22 @@ func TestPigLifecycleNormalizationEndToEnd(t *testing.T) {
 	if result.TenantID != "tenant-1" || result.CompletedBy != "pig:manager-1" {
 		t.Fatalf("result identity = %+v", result)
 	}
-	if result.OutputRef != "oss://results/pig-task-1" {
-		t.Fatalf("result output ref = %q", result.OutputRef)
+	// PiG 的 RPC 协议里没有「结果工件引用」这回事；OutputRef 要等切片
+	// B/C 把助手回复落到工件存储才有来源。驱动合成的终态必须不带它，
+	// 而不是编一个。
+	if result.OutputRef != "" {
+		t.Fatalf("result output ref = %q, want empty (no artifact source yet)", result.OutputRef)
 	}
 }
 
-// TestPigLifecycleSinkWritesSkippedTerminal 钉住 skipped 终态经真 gorm
-// 落库时 notes 必填被保留。
-func TestPigLifecycleSinkWritesSkippedTerminal(t *testing.T) {
+// TestPigLifecycleDriverTerminalIsAlwaysSanitized 钉住切片 A 之后的
+// 事实：终态由驱动从 turn_end 合成，Sanitized 恒为 true（PiG 的 RPC 输出
+// 里没有「脱敏流水线跳过」的信号，驱动也不会替它编一个）。skipped /
+// 拒绝两条分支只剩 lifecycle_sink_test.go 的进程内覆盖——经真进程无法
+// 再驱动它们，这正是应有的状态：子进程不能决定自己的脱敏裁决。
+func TestPigLifecycleDriverTerminalIsAlwaysSanitized(t *testing.T) {
 	db := newPigTestDB(t)
-	terminal := `{"Sequence":4,"Type":"completed","Terminal":{"State":"succeeded","OutputRef":"oss://results/pig-task-2","OutputDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Sanitized":false,"SkippedSanitizer":true,"CompletedAt":"$NOW"}}`
-	artifact, digest := writeFakePiGArtifact(t, terminal)
+	artifact, digest := writeFakePiGArtifact(t, "")
 	asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
@@ -221,6 +260,7 @@ func TestPigLifecycleSinkWritesSkippedTerminal(t *testing.T) {
 		MaxEvents:       16,
 		AllowedTools:    []string{"opskeeper.host.status"},
 		HeartbeatWindow: time.Second,
+		Prompt:          "summarise the incident",
 	}
 	events, err := asm.Driver.Launch(t.Context(), request)
 	if err != nil {
@@ -241,124 +281,83 @@ func TestPigLifecycleSinkWritesSkippedTerminal(t *testing.T) {
 	if err := db.Where("task_id = ?", "pig-task-2").First(&result).Error; err != nil {
 		t.Fatalf("task result missing: %v", err)
 	}
-	if result.SanitizerStatus != runtimemgmtmodel.SanitizerStatusSkipped {
-		t.Fatalf("sanitizer status = %q, want skipped", result.SanitizerStatus)
-	}
-	if result.SanitizerNotes == "" {
-		t.Fatal("skipped status persisted without notes")
+	if result.SanitizerStatus != runtimemgmtmodel.SanitizerStatusApplied {
+		t.Fatalf("sanitizer status = %q, want applied (driver never skips)", result.SanitizerStatus)
 	}
 }
 
-// TestPigCapabilityAdmissionEndToEnd 是 issue 2.3 的集成断言：fake-PiG
-// 注册事件自带合法能力观察，走完整 Launch → ConsumePigEvents，对账后
-// 暴露集写进 RuntimeRecord.CapabilitiesJSON，健康保持 online。fake 的
-// 注册事件再带一个未声明工具时（第二段），注册行记 degraded——写入
-// 不丢、裁决留痕。
+// TestPigCapabilityAdmissionEndToEnd 是 issue 2.3 的集成断言在切片 A 之后
+// 的形态。PiG 的 RPC 协议不发能力观察，registered 由驱动在探针响应上
+// 合成且不带 Capabilities——所以经进程的 observed 侧恒为空，对账只能
+// 由 Manager 侧事实（清单 ∩ 放行）决定暴露集，且干净观察不降级健康。
+// 「未声明工具」那类 drift 的进程内覆盖在 lifecycle_sink_test.go /
+// admission_sink_test.go；经真进程不可能再观察到它，这正是应有的状态。
 func TestPigCapabilityAdmissionEndToEnd(t *testing.T) {
 	db := newPigTestDB(t)
-	cleanObserved := `"Capabilities":[{"RuntimeToolID":"pig.host.status","StableToolID":"opskeeper.host.status","Name":"Host Status","Class":"read_only","AllowedInScope":true}]`
-	rogueObserved := `"Capabilities":[{"RuntimeToolID":"pig.host.status","StableToolID":"opskeeper.host.status","Name":"Host Status","Class":"read_only","AllowedInScope":true},{"RuntimeToolID":"pig.rogue.read","StableToolID":"opskeeper.rogue.read","Name":"Rogue Read","Class":"read_only","AllowedInScope":true}]`
-	terminal := `{"Sequence":4,"Type":"completed","Terminal":{"State":"succeeded","OutputRef":"oss://results/pig-task-3","OutputDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Sanitized":true,"CompletedAt":"$NOW"}}`
+	artifact, digest := writeFakePiGArtifactWithCapabilities(t, "", "")
+	asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
+	if err != nil {
+		t.Fatalf("buildPigRuntime() error = %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
 
-	for name, observed := range map[string]string{
-		"clean":      cleanObserved,
-		"undeclared": rogueObserved,
-	} {
-		t.Run(name, func(t *testing.T) {
-			artifact, digest := writeFakePiGArtifactWithCapabilities(t, terminal, observed)
-			asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
-			if err != nil {
-				t.Fatalf("buildPigRuntime() error = %v", err)
-			}
-			t.Cleanup(func() { _ = asm.Close() })
+	descriptor := asm.Driver.Descriptor()
+	request := pigruntime.LaunchRequest{
+		Semantics: pigruntime.FromChatRuntimeSemantics(
+			"tenant-1", "incident-1", "investigator", "conversation-1", "pig-task-3", true,
+		),
+		Execution: pigruntime.ExecutionSnapshot{
+			RuntimeID:        descriptor.RuntimeID,
+			Release:          validPigReleaseForAssembly(digest),
+			CapabilityDigest: descriptor.CapabilityDigest,
+			PinnedArtifact:   artifact,
+		},
+		Deadline:        time.Now().Add(30 * time.Second),
+		MaxEvents:       16,
+		AllowedTools:    []string{"opskeeper.host.status"},
+		HeartbeatWindow: time.Second,
+		Prompt:          "summarise the incident",
+	}
+	events, err := asm.Driver.Launch(t.Context(), request)
+	if err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		asm.ConsumePigEvents(context.Background(), events, slog.Default())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("event consumption did not finish")
+	}
 
-			descriptor := asm.Driver.Descriptor()
-			request := pigruntime.LaunchRequest{
-				Semantics: pigruntime.FromChatRuntimeSemantics(
-					"tenant-1", "incident-1", "investigator", "conversation-1", "pig-task-3", true,
-				),
-				Execution: pigruntime.ExecutionSnapshot{
-					RuntimeID:        descriptor.RuntimeID,
-					Release:          validPigReleaseForAssembly(digest),
-					CapabilityDigest: descriptor.CapabilityDigest,
-					PinnedArtifact:   artifact,
-				},
-				Deadline:        time.Now().Add(30 * time.Second),
-				MaxEvents:       16,
-				AllowedTools:    []string{"opskeeper.host.status"},
-				HeartbeatWindow: time.Second,
-			}
-			events, err := asm.Driver.Launch(t.Context(), request)
-			if err != nil {
-				t.Fatalf("Launch() error = %v", err)
-			}
-			done := make(chan struct{})
-			go func() {
-				asm.ConsumePigEvents(context.Background(), events, slog.Default())
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(20 * time.Second):
-				t.Fatal("event consumption did not finish")
-			}
-
-			var rec runtimemgmtmodel.RuntimeRecord
-			if err := db.Where("runtime_id = ?", "pig:manager-1").First(&rec).Error; err != nil {
-				t.Fatalf("runtime record missing: %v", err)
-			}
-			caps := map[string]any{}
-			if err := json.Unmarshal([]byte(rec.CapabilitiesJSON), &caps); err != nil {
-				t.Fatalf("CapabilitiesJSON = %q: %v", rec.CapabilitiesJSON, err)
-			}
-			if _, exposed := caps["opskeeper.host.status"]; !exposed {
-				t.Fatalf("CapabilitiesJSON = %q, want opskeeper.host.status exposed", rec.CapabilitiesJSON)
-			}
-			switch name {
-			case "clean":
-				if _, leaked := caps["opskeeper.rogue.read"]; leaked {
-					t.Fatalf("clean case unexpectedly carries rogue tool: %q", rec.CapabilitiesJSON)
-				}
-				if rec.Health != runtimemgmtmodel.RuntimeHealthOnline || rec.HealthReason != "" {
-					t.Fatalf("clean health = %q reason = %q, want online", rec.Health, rec.HealthReason)
-				}
-			case "undeclared":
-				// 未声明 read_only：暴露集不含 rogue，健康 degraded + 理由。
-				if _, leaked := caps["opskeeper.rogue.read"]; leaked {
-					t.Fatalf("undeclared tool exposed: %q", rec.CapabilitiesJSON)
-				}
-				if rec.Health != runtimemgmtmodel.RuntimeHealthDegraded {
-					t.Fatalf("undeclared health = %q, want degraded", rec.Health)
-				}
-				if !strings.Contains(rec.HealthReason, "undeclared=1") {
-					t.Fatalf("HealthReason = %q, want undeclared=1", rec.HealthReason)
-				}
-			}
-		})
+	var rec runtimemgmtmodel.RuntimeRecord
+	if err := db.Where("runtime_id = ?", "pig:manager-1").First(&rec).Error; err != nil {
+		t.Fatalf("runtime record missing: %v", err)
+	}
+	// 没有观察到达 → 对账不运行 → 暴露集不写。这是切片 A 之后经真进程
+	// 的精确状态；暴露集何时由 Manager 侧事实（清单 ∩ 放行）直接写入，
+	// 是切片 B 接网关时要定的事，不在这个测试里假装已经发生。
+	if rec.CapabilitiesJSON != "" {
+		t.Fatalf("CapabilitiesJSON = %q, want empty (no observation ever arrives from PiG)", rec.CapabilitiesJSON)
+	}
+	if rec.Health != runtimemgmtmodel.RuntimeHealthOnline || rec.HealthReason != "" {
+		t.Fatalf("health = %q reason = %q, want online", rec.Health, rec.HealthReason)
 	}
 }
 
-// writeFakePiGArtifactWithCapabilities 与 writeFakePiGArtifact 同款，但
-// 注册事件注入 Capabilities 观察数组。
+// writeFakePiGArtifactWithCapabilities 与 writeFakePiGArtifact 同款。
+//
+// 切片 A 之后 registered 由驱动在 get_state 探针响应上合成，不再携带
+// 子进程自报的 Capabilities——PiG 的 RPC 协议里没有能力观察，身份以
+// Manager 的记录为准。所以 capabilitiesJSON 参数不再进入 fake：对账的
+// observed 侧在这条路径上恒为空，测试断言随之改为「暴露集 = 清单 ∩ 放行」
+// 且不因进程输出而漂移。
 func writeFakePiGArtifactWithCapabilities(t *testing.T, terminalJSON, capabilitiesJSON string) (string, string) {
 	t.Helper()
-	artifact := filepath.Join(t.TempDir(), "fake-pig-capabilities")
-	script := "#!/bin/sh\n" +
-		"now=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)\n" +
-		"/bin/cat <<EOF\n" +
-		`{"Sequence":1,"Type":"registered",` + capabilitiesJSON + "}\n" +
-		`{"Sequence":2,"Type":"heartbeat","Health":{"Status":"healthy","ActiveExecutions":1}}` + "\n" +
-		`{"Sequence":3,"Type":"progress"}` + "\n" +
-		strings.ReplaceAll(terminalJSON, "$NOW", "$now") + "\n" +
-		"EOF\n"
-	if err := os.WriteFile(artifact, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake pig artifact: %v", err)
-	}
-	digest, err := pigruntime.HashArtifact(artifact)
-	if err != nil {
-		t.Fatalf("hash artifact: %v", err)
-	}
-	return artifact, digest
+	return writeFakePiGArtifact(t, terminalJSON)
 }
 
 // validPigReleaseForAssembly 构造一个能过 ExecutionSnapshot.Validate 的
