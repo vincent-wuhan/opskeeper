@@ -18,9 +18,30 @@ import (
 // `anthropic: HTTP 401: …` / `anthropic: HTTP 403: …`。
 var upstreamHTTPReject = regexp.MustCompile(`HTTP 4[0-9]{2}:`)
 
-// pigSourceDir 是模块缓存里的 PiG v0.4.0 源码（只读）。构建前必须复制
-// 出来：模块缓存不可写，go build 要往源码树写。
-const pigSourceDir = "/Users/yueming/go/pkg/mod/github.com/!michael!kinsy/!pi!g@v0.4.0"
+// pigModulePath 是本仓库依赖的 PiG 模块。源码目录不写死：问 go 工具链
+// （go list -m），它给的是**当前环境**里这个依赖的缓存目录，版本自动跟随
+// go.mod。写死一个绝对路径的测试只在那台机器上跑得起来，在别处 Skip——
+// 一个永远跳过的测试和一个不存在的测试没有区别。
+const pigModulePath = "github.com/MichaelKinsy/PiG"
+
+// pigModuleDir 问 go 工具链 PiG 源码在本机的位置。在本包的目录下问：
+// core/manager 的 go.mod 里有这个依赖，所以不需要假定哪个模块「拥有」它。
+func pigModuleDir(t *testing.T, goBin string) string {
+	t.Helper()
+	cmd := exec.Command(goBin, "list", "-m", "-f", "{{.Dir}}", pigModulePath)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Skipf("go list -m %s: %v\n%s", pigModulePath, err, out)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" || dir == "N/A" {
+		t.Skipf("PiG source is not in the module cache on this machine (go list said %q); run go mod download first", dir)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Skipf("PiG source not readable: %v", err)
+	}
+	return dir
+}
 
 // buildRealPiG 从模块缓存里的 PiG v0.4.0 源码 go build 出真二进制。
 //
@@ -30,13 +51,11 @@ const pigSourceDir = "/Users/yueming/go/pkg/mod/github.com/!michael!kinsy/!pi!g@
 // 产物是几十 MB——所以整个测试在 integration 标签后面，产物放 t.TempDir。
 func buildRealPiG(t *testing.T) string {
 	t.Helper()
-	if _, err := os.Stat(pigSourceDir); err != nil {
-		t.Skipf("PiG source not in module cache: %v", err)
-	}
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skipf("go toolchain not found: %v", err)
 	}
+	pigSourceDir := pigModuleDir(t, goBin)
 	work := t.TempDir()
 	src := filepath.Join(work, "src")
 	// cp -R 保留符号链接与权限位，比手写 filepath.WalkCopy 更接近原树。

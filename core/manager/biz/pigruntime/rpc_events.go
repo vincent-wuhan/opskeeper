@@ -41,17 +41,20 @@ const (
 	rpcEventToolExecutionEnd    = "tool_execution_end"
 )
 
-// PiG 的 stopReason 闭集（ai/types.go:342-348）。消息没有 stopReason 时
-// PiG **不写这个键**（cmd/pig/rpc_stop_reason_test.go 钉住的行为），所以
-// 零值 "" 不在闭集里，翻译层按「未定」处理。
+// PiG 的 stopReason 闭集（ai/types.go:342-348）：pending、stop、length、
+// toolUse、error、aborted、deferred。消息没有 stopReason 时 PiG **不写这个
+// 键**（cmd/pig/rpc_stop_reason_test.go 钉住的行为），所以零值 "" 不在闭集里，
+// 翻译层按「未定」处理。
+//
+// 下面只声明翻译层要**分辨**的四个。另外三个——pending、toolUse、deferred
+// ——对驱动都是同一件事「这一轮结束了但任务没有终态」，走 default 分支记一条
+// 进度，不需要各自的名字；写成常量反而会让 deadcode 把它们报成不可达，因为
+// 没有一行代码比较它们。它们是什么、在哪，记在这里就够了。
 const (
-	rpcStopPending  = "pending"
-	rpcStopStop     = "stop"
-	rpcStopLength   = "length"
-	rpcStopToolUse  = "toolUse"
-	rpcStopError    = "error"
-	rpcStopAborted  = "aborted"
-	rpcStopDeferred = "deferred"
+	rpcStopStop    = "stop"
+	rpcStopLength  = "length"
+	rpcStopError   = "error"
+	rpcStopAborted = "aborted"
 )
 
 // rpcCommandProbe / rpcCommandPrompt 是驱动自己会往 PiG stdin 写的两条

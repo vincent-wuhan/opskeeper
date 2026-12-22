@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	gatename "github.com/vincent-wuhan/opskeeper/scripts/internal/gatename"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,13 +198,7 @@ func TestNoGatedTestFileIsUncovered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ci.yml: %v", err)
 	}
-	reachable := reachableTargets(string(mk), invokedTargets(string(ci)))
-	var cmds []TestCommand
-	for _, c := range goTestCommands(string(mk)) {
-		if reachable[c.Target] {
-			cmds = append(cmds, c)
-		}
-	}
+	cmds := coveringTestCommands(string(mk), string(ci), gatename.NotRun)
 	modules, err := findModules(root)
 	if err != nil {
 		t.Fatalf("findModules: %v", err)
@@ -430,5 +425,74 @@ func TestTheOldWordingDoesNotComeBack(t *testing.T) {
 		!strings.Contains(out, "unknown from here") &&
 		!strings.Contains(out, "does name all of them") {
 		t.Errorf("报告既未说明默认分支缺失目标，也未说明文件不可读或目标已齐全:\n%s", out)
+	}
+}
+
+// coveringTestCommands is the set of `go test` commands that count as
+// covering a gated test file: those of the targets CI reaches, plus those
+// of every target recorded in notRun.
+//
+// A target in notRun is not run per push *on purpose*, with the reason
+// written beside it. Its test commands still own the gated files under
+// their package — the file is covered by a target that exists and is
+// accounted for, which is the question this check asks. Without this a
+// deliberately optional integration test cannot exist in the tree at all:
+// this check demands a reachable command, and the per-push job is exactly
+// where such a test must not go (it would skip, and a skipped check is
+// green).
+func coveringTestCommands(mk, ci string, notRun map[string]string) []TestCommand {
+	reachable := reachableTargets(mk, invokedTargets(ci))
+	for target := range notRun {
+		reachable[target] = true
+	}
+	var cmds []TestCommand
+	for _, c := range goTestCommands(mk) {
+		if reachable[c.Target] {
+			cmds = append(cmds, c)
+		}
+	}
+	return cmds
+}
+
+// TestACoveredFileNeedsItsTargetToBeReachableOrRecorded pins both sides of
+// the rule in coveringTestCommands. The recorded half is the new one; the
+// unrecorded half is what stops it from becoming a hole — a target nobody
+// reaches and nobody recorded is still a gated file with no owner.
+//
+// It goes through buildTagHoles, the same function the real check uses, so
+// it exercises the real matching path rather than a lookalike.
+func TestACoveredFileNeedsItsTargetToBeReachableOrRecorded(t *testing.T) {
+	const mk = `opt-check:
+	cd core/manager && go test -tags=integration ./biz/opt/ -count=1
+orphan-check:
+	cd core/manager && go test -tags=integration ./biz/orphan/ -count=1
+ci-check:
+	go vet ./...
+`
+	const ci = "    - run: make ci-check\n"
+	files := []gatedTestFile{
+		{Module: "core/manager", Dir: "biz/opt", File: "core/manager/biz/opt/x_integration_test.go", Tags: []string{"integration"}},
+		{Module: "core/manager", Dir: "biz/orphan", File: "core/manager/biz/orphan/y_integration_test.go", Tags: []string{"integration"}},
+	}
+	holesIn := func(cmds []TestCommand) map[string]bool {
+		out := map[string]bool{}
+		for _, h := range buildTagHoles(files, cmds) {
+			out[h.File] = true
+		}
+		return out
+	}
+
+	// CI 只调 ci-check：两个带 integration 的 target 都不可达，都是洞。
+	if h := holesIn(coveringTestCommands(mk, ci, nil)); len(h) != 2 {
+		t.Errorf("with nothing recorded, holes = %v; want both files uncovered (neither target is reachable from CI)", h)
+	}
+
+	// 登记了 opt-check：它名下的文件有主了，没登记的那个仍然没有。
+	h := holesIn(coveringTestCommands(mk, ci, map[string]string{"opt-check": "needs a live thing"}))
+	if h["core/manager/biz/opt/x_integration_test.go"] {
+		t.Error("biz/opt is still a hole; a target recorded in NotRun owns its package's gated files")
+	}
+	if !h["core/manager/biz/orphan/y_integration_test.go"] {
+		t.Error("biz/orphan is no longer a hole; its target is neither reachable nor recorded, so it must stay one")
 	}
 }
