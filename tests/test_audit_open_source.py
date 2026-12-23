@@ -215,6 +215,54 @@ def test_the_token_decoy_is_exempt_but_another_token_is_not(tmp_path: Path) -> N
     assert "leak_test.go" in err
 
 
+def test_a_real_key_after_a_decoy_in_the_same_file_is_still_reported(tmp_path: Path) -> None:
+    """The exemption covers one value, not everything that follows it in a file.
+
+    The two tests above put the decoy and the leaked key in different files, so
+    they never asked the question this one does. The scan used to stop at the
+    first match of each pattern per file: when a registered decoy came first,
+    the pattern was done with that file and every later value of the same shape
+    went unreported. A test file declares its constants at the top, so a file
+    with a decoy is exactly a file whose decoy comes first — for that pattern
+    the whole file was unscanned.
+    """
+    scaffold(tmp_path)
+    (tmp_path / "tests").mkdir()
+    leaked = (
+        "const sentinel = \"sk-decoy-openai-must-not-reach-a-node\"\n"
+        'const pasted = "sk-' + "b" * 40 + '"\n'
+    )
+    (tmp_path / "tests" / "redaction_test.go").write_text(leaked, encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "decoy then leak, one file", "--no-gpg-sign")
+    code, _, err = run(load_auditor(tmp_path))
+    assert code == 1
+    assert "redaction_test.go" in err, err
+    # The real key is what gets reported — not the decoy, which stays exempt.
+    assert "sk-" + "b" * 40 in err, err
+    assert "sk-decoy-openai-must-not-reach-a-node" not in err, err
+
+
+def test_every_leak_in_a_file_is_reported_not_only_the_last_or_the_first(tmp_path: Path) -> None:
+    """Three distinct keys in one file produce three findings.
+
+    One finding per value is what makes the report actionable: an operator
+    fixing it needs every offending value named, and a count that says "2
+    violations" has to mean two things to remove.
+    """
+    scaffold(tmp_path)
+    (tmp_path / "tests").mkdir()
+    body = "".join('const k%d = "sk-%s"\n' % (i, chr(ord("b") + i) * 40) for i in range(3))
+    (tmp_path / "tests" / "multi_test.go").write_text(body, encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "three keys", "--no-gpg-sign")
+    code, _, err = run(load_auditor(tmp_path))
+    assert code == 1
+    for i in range(3):
+        assert "sk-" + chr(ord("b") + i) * 40 in err, f"key {i} was not reported:\n{err}"
+    assert err.count("OpenAI-style token found") == 3, err
+
+
 def test_a_test_may_name_what_it_is_testing(tmp_path: Path) -> None:
     """The OnGrid rule and the home-path rule exempt test files, nothing else.
 
