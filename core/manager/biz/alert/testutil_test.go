@@ -271,6 +271,10 @@ func (r *fakeRepo) ListIncidents(context.Context, IncidentFilter) ([]*model.Inci
 	return nil, nil
 }
 
+func (r *fakeRepo) ListIncidentsAfter(context.Context, uint64, int) ([]*model.Incident, error) {
+	return nil, nil
+}
+
 func (r *fakeRepo) CountIncidents(context.Context, IncidentFilter) (int64, error) {
 	return int64(len(r.incidents)), nil
 }

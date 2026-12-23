@@ -180,6 +180,14 @@ func (u *Usecase) ListIncidents(ctx context.Context, f IncidentFilter) ([]*model
 	return u.repo.ListIncidents(ctx, f)
 }
 
+// ListIncidentsAfter 是 ListIncidents 的键集翻页版：id 严格小于 afterID。
+func (u *Usecase) ListIncidentsAfter(ctx context.Context, afterID uint64, limit int) ([]*model.Incident, error) {
+	if u.repo == nil {
+		return nil, errs.ErrNotWiredYet
+	}
+	return u.repo.ListIncidentsAfter(ctx, afterID, limit)
+}
+
 // CountIncidents proxies to the repo so callers (sidebar badge / Home
 // status row / Alerts page header) get the *real* total — pagination
 // must not lower this number.

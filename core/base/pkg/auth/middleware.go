@@ -23,6 +23,15 @@ import (
 func Middleware(signer *Signer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if paperclipServiceTokenPass(r) {
+				// paperclip 只读镜像 token：仅 /v1/paperclip/incidents 两个 GET 放行，
+				// 注入**只读**身份（viewer、无 user、非 superuser）。handler 内
+				// authorize 仍会核一次 bearer（server/alert/paperclip）。
+				t := tenantctx.Tenant{Role: tenantctx.RoleViewer, Email: paperclipServiceEmail}
+				tenantctx.SetOnSlot(r.Context(), t)
+				next.ServeHTTP(w, r.WithContext(tenantctx.With(r.Context(), t)))
+				return
+			}
 			if walkerServiceTokenPass(r) {
 				// paperclip walker service token：仅门 A 决议端点放行，
 				// 注入受限服务身份（handler 内 requireAdminOrWalkerToken 仍校验）
@@ -94,6 +103,59 @@ func walkerServiceTokenPass(r *http.Request) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(authHeader, prefix)), []byte(token)) == 1
+}
+
+// OPSKEEPER_PAPERCLIP_TOKEN 是 Paperclip 只读镜像通路的静态 token。
+// 与 OPSKEEPER_WALKER_TOKEN 分开：walker 是"写决议"权限，这个是只读镜像，共用一个
+// token 会扩大泄露的影响面。
+const paperclipTokenEnv = "OPSKEEPER_PAPERCLIP_TOKEN"
+
+// paperclipServiceEmail 标注只读镜像身份，审计 / 日志里能把服务调用与人区分开。
+const paperclipServiceEmail = "paperclip-mirror@service"
+
+// paperclipServiceTokenPass：OPSKEEPER_PAPERCLIP_TOKEN 等值**且**路径精确为
+// Paperclip 只读镜像的两个端点时放行。与 walkerServiceTokenPass 同一形状：
+// 路径精确匹配（不是前缀——/v1/paperclip/incidents/1/events 之类不会被放行）、
+// 恒定时间比较、env 未配置时恒 false（通路关闭，空 token 不匹配任何请求）。
+//
+// 详情路径是 /v1/paperclip/incidents/{id}，id 是十进制数字，所以用"前缀 + 纯数字段"
+// 精确判定，而不是 HasPrefix 了事——否则 /v1/paperclip/incidents/anything/else 也会过。
+func paperclipServiceTokenPass(r *http.Request) bool {
+	token := strings.TrimSpace(os.Getenv(paperclipTokenEnv))
+	if token == "" {
+		return false
+	}
+	// 只读镜像只有 GET；非 GET 即使 token 对也不放行，走正常 JWT 校验（最终 401/405）。
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if !isPaperclipMirrorPath(strings.TrimPrefix(r.URL.Path, "/api")) {
+		return false
+	}
+	const prefix = "Bearer "
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, prefix) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(authHeader, prefix)), []byte(token)) == 1
+}
+
+func isPaperclipMirrorPath(trimmed string) bool {
+	const listPath = "/v1/paperclip/incidents"
+	if trimmed == listPath {
+		return true
+	}
+	rest, ok := strings.CutPrefix(trimmed, listPath+"/")
+	if !ok || rest == "" {
+		return false
+	}
+	// 段内不允许再有 "/"，且必须是纯数字：只放行 /v1/paperclip/incidents/{id}。
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func validAgentTeamsRequest(claims *Claims, path string) bool {	if path != "/v1/mcp" && path != "/api/v1/mcp" {
