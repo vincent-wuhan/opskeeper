@@ -350,8 +350,19 @@ def main() -> int:
                 continue
             if gate_own_test:
                 continue
-            match = pattern.search(content)
-            if match and match.group(0) not in DECOY_CREDENTIALS:
+            # Every match, not the first one. `search` stops at the first hit,
+            # and the line below then asks whether *that one* is a registered
+            # decoy — so a decoy that came first ended the pattern's interest in
+            # the file, and every later value of the same shape went unreported.
+            # A test file declares its constants at the top, so a file with a
+            # decoy is exactly a file whose decoy comes first: for that pattern
+            # the whole file was unscanned. That is the hole the exemption's own
+            # comment promises is not there. Each match is judged on its own
+            # value, which is what "exempted by exact match" was always meant
+            # to say.
+            for match in pattern.finditer(content):
+                if match.group(0) in DECOY_CREDENTIALS:
+                    continue
                 preview = match.group(0)[:120]
                 report(f"{label} found in {relative}: {preview}")
         if re.search(r"ongrid", content, re.I) and relative not in ONGRID_ALLOWLIST and not test_file and not gate_own_test:
