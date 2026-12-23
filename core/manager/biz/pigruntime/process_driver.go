@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -668,16 +672,106 @@ func (d *ProcessDriver) emitTerminalEvent(
 	}
 }
 
-// HashArtifact 计算固定工件 SHA-256；驱动用它拒绝漂移或可变来源。
+// pigArtifactDigestPrefix 域分离本哈希与系统里任何其它 sha256：PiG 工件的
+// 摘要不能被重放为插件树的摘要（pluginmanifest.TreeDigest 有它自己的前缀），
+// 反之亦然。
+const pigArtifactDigestPrefix = "opskeeper.io/pig-runtime-artifact/v1\n"
+
+// HashArtifact 计算固定工件的摘要；驱动用它拒绝漂移或可变来源。
+//
+// 工件可以是**文件**（摘要 = 域前缀 + 文件内容，与历史行为同形，只是多了
+// 前缀），也可以是**目录**（自包含工件：启动器 + PiG 二进制 +（可选）受管
+// go 工具链）。目录摘要沿 pluginmanifest.TreeDigest 的三条框架纪律——
+// 长度前缀（「文件 ab 内容 c」与「文件 a 内容 bc」不同哈希）、按路径定序
+// （walk 顺序不是稳定输入）、拒绝符号链接（它指向的东西在部署机和管理机
+// 上可以不同）——并且记录可执行位：那是唯一一个改变构建行为的 mode，记
+// umask 派生位会让摘要取决于解包的机器。
 func HashArtifact(path string) (string, error) {
-	file, err := os.Open(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	h := sha256.New()
+	_, _ = io.WriteString(h, pigArtifactDigestPrefix)
+	if !info.IsDir() {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		if _, err := io.Copy(h, file); err != nil {
+			return "", err
+		}
+		return hex.EncodeToString(h.Sum(nil)), nil
+	}
+	entries, err := collectArtifactTree(path)
+	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	if len(entries) == 0 {
+		return "", fmt.Errorf("%s: the artifact directory is empty, so there is nothing to pin", path)
+	}
+	writeArtifactField(h, fmt.Sprintf("%d", len(entries)))
+	for _, e := range entries {
+		writeArtifactField(h, e.relPath)
+		writeArtifactField(h, e.mode)
+		writeArtifactField(h, fmt.Sprintf("%d", e.size))
+		h.Write(e.content)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// artifactEntry 是目录工件里的一个普通文件，已读入。
+type artifactEntry struct {
+	relPath string
+	mode    string // "x" 可执行，"-" 其它
+	size    int64
+	content []byte
+}
+
+// collectArtifactTree 收集 root 下的普通文件，按路径排序，遇到符号链接报错。
+func collectArtifactTree(root string) ([]artifactEntry, error) {
+	var out []artifactEntry
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is a symlink: what it points at can differ between machines, and the digest would not say which one", path)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		mode := "-"
+		if info.Mode()&0o100 != 0 {
+			mode = "x"
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, artifactEntry{relPath: filepath.ToSlash(rel), mode: mode, size: info.Size(), content: content})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].relPath < out[j].relPath })
+	return out, nil
+}
+
+// writeArtifactField 以长度前缀写入一个字段。
+func writeArtifactField(h io.Writer, s string) {
+	var len8 [8]byte
+	binary.LittleEndian.PutUint64(len8[:], uint64(len(s)))
+	_, _ = h.Write(len8[:])
+	_, _ = h.Write([]byte(s))
 }

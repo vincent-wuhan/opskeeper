@@ -765,3 +765,160 @@ func TestProcessDriverRejectsArtifactDrift(t *testing.T) {
 		t.Fatalf("NewProcessDriver() error = %v, want ErrArtifactDrift", err)
 	}
 }
+
+// ---- 目录工件（opskeeper.io/pig-runtime-artifact/v1）----
+//
+// 自包含工件是一个目录：启动器脚本、PiG 二进制、（可选）受管 go 工具链。
+// 摘要按目录内容算——内容变即摘要变，三者任何一个都不能漂移。这是「固定
+// 工件」语义在目录形态下的诚实版本：钉一个文件时脚本改了没人知道，钉
+// 目录时谁都不能动。
+//
+// 框架纪律沿 pluginmanifest.TreeDigest 的三条（长度前缀防「ab/c」与
+// 「a/bc」同哈希、定序防走序漂移、拒绝符号链接防两台机器指向不同处），
+// 但域前缀是本域自己的——插件树的摘要不能被重放为 PiG 工件的摘要。
+
+// dirArtifact 建一个两文件的目录工件：启动器 + 假 PiG。
+func dirArtifact(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexec ./pig \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "launch.sh"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write launcher: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pig"), []byte("#!/bin/sh\nsleep 0\n"), 0o755); err != nil {
+		t.Fatalf("write pig: %v", err)
+	}
+	return dir
+}
+
+func TestHashArtifactAcceptsADirectory(t *testing.T) {
+	d := dirArtifact(t)
+	d1, err := HashArtifact(d)
+	if err != nil {
+		t.Fatalf("HashArtifact(dir): %v", err)
+	}
+	d2, err := HashArtifact(d)
+	if err != nil {
+		t.Fatalf("second HashArtifact(dir): %v", err)
+	}
+	if d1 != d2 || len(d1) != 64 {
+		t.Fatalf("digest = %q (stable=%v), want a stable 64-hex digest", d1, d1 == d2)
+	}
+}
+
+// TestHashArtifactChangesWhenAnyFileChanges: 目录里任何一个变化都移动摘要
+// ——这就是「钉目录」比「钉一个文件」多买到的保证。
+func TestHashArtifactChangesWhenAnyFileChanges(t *testing.T) {
+	type mutation struct {
+		name  string
+		apply func(dir string)
+	}
+	cases := []mutation{
+		{"launcher edited", func(d string) {
+			_ = os.WriteFile(filepath.Join(d, "launch.sh"), []byte("#!/bin/sh\nexec ./pig --changed \"$\"\n"), 0o755)
+		}},
+		{"pig binary swapped", func(d string) {
+			_ = os.WriteFile(filepath.Join(d, "pig"), []byte("#!/bin/sh\nsleep 1\n"), 0o755)
+		}},
+		{"a file added", func(d string) {
+			_ = os.WriteFile(filepath.Join(d, "toolchains"), []byte("placeholder"), 0o644)
+		}},
+		{"a file removed", func(d string) {
+			_ = os.Remove(filepath.Join(d, "pig"))
+		}},
+		{"a file renamed", func(d string) {
+			_ = os.Rename(filepath.Join(d, "pig"), filepath.Join(d, "pig2"))
+		}},
+		{"the executable bit dropped", func(d string) {
+			_ = os.Chmod(filepath.Join(d, "launch.sh"), 0o644)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fresh := dirArtifact(t)
+			base, err := HashArtifact(fresh)
+			if err != nil {
+				t.Fatalf("before: %v", err)
+			}
+			c.apply(fresh)
+			after, err := HashArtifact(fresh)
+			if err != nil {
+				t.Fatalf("after: %v", err)
+			}
+			if after == base {
+				t.Errorf("the digest did not move: the pinned directory changed and nobody noticed")
+			}
+		})
+	}
+}
+
+// TestHashArtifactRefusesASymlinkInTheTree: 目录里的符号链接拒绝哈希——
+// 它指向的东西在部署机和管理机上可以不同。
+func TestHashArtifactRefusesASymlinkInTheTree(t *testing.T) {
+	d := dirArtifact(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(d, "escape")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := HashArtifact(d); err == nil {
+		t.Fatal("a directory containing a symlink was hashed; what it points at can differ between machines")
+	}
+}
+
+// TestHashArtifactFramingIsUnambiguous: 「文件 ab 内容 c」与「文件 a 内容
+// bc」必须不同哈希——长度前缀存在的原因。
+func TestHashArtifactFramingIsUnambiguous(t *testing.T) {
+	mk := func(name, body string) string {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		return d
+	}
+	h1, err := HashArtifact(mk("ab", "c"))
+	if err != nil {
+		t.Fatalf("h1: %v", err)
+	}
+	h2, err := HashArtifact(mk("a", "bc"))
+	if err != nil {
+		t.Fatalf("h2: %v", err)
+	}
+	if h1 == h2 {
+		t.Fatal("framing is ambiguous: (ab, c) and (a, bc) hash identically")
+	}
+}
+
+// TestNewProcessDriverAcceptsADirectoryArtifact: 驱动以目录为固定工件，
+// 摘要对得上则构造成功——装配侧从此可以指向自包含工件目录。
+func TestNewProcessDriverAcceptsADirectoryArtifact(t *testing.T) {
+	d := dirArtifact(t)
+	digest, err := HashArtifact(d)
+	if err != nil {
+		t.Fatalf("HashArtifact: %v", err)
+	}
+	config := fakePiGLaunch(t, "turn-stop.jsonl")
+	config.PinnedArtifact = d
+	config.ArtifactDigest = digest
+	driver, err := NewProcessDriver(config, validDriverDescriptor(config, validRelease()))
+	if err != nil || driver == nil {
+		t.Fatalf("NewProcessDriver with a directory artifact: (%v, %v), want success", driver != nil, err)
+	}
+}
+
+// TestNewProcessDriverRejectsADirectoryArtifactWhoseContentsDrifted: 目录
+// 里的一个文件变了，摘要不匹配，构造被拒。
+func TestNewProcessDriverRejectsADirectoryArtifactWhoseContentsDrifted(t *testing.T) {
+	d := dirArtifact(t)
+	digest, err := HashArtifact(d)
+	if err != nil {
+		t.Fatalf("HashArtifact: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "pig"), []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil {
+		t.Fatalf("swap pig: %v", err)
+	}
+	config := fakePiGLaunch(t, "turn-stop.jsonl")
+	config.PinnedArtifact = d
+	config.ArtifactDigest = digest
+	if _, err := NewProcessDriver(config, validDriverDescriptor(config, validRelease())); !errors.Is(err, ErrArtifactDrift) {
+		t.Fatalf("err = %v, want ErrArtifactDrift: a file in the pinned directory changed and the digest did not move", err)
+	}
+}
