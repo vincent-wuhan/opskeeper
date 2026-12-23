@@ -451,7 +451,7 @@ import (
 // 双写的 ledger 三文件（LedgerSink 接口 + capture/classify，消费方是
 // flag 开启时的装配根）、query API handler 与 service 聚合族（HTTP 入口
 // + admin gate，消费方是控制台——在途）、UsageIdentity ctx 传播族
-//（basetool 再导出 + domain 值类型，chat 之外的两条路径接线在途）、
+// （basetool 再导出 + domain 值类型，chat 之外的两条路径接线在途）、
 // usagerecon 三类自检纯函数（闸门测试自身即消费方，test-only +12 的
 // 大头）。全部按闸门第三条如实上调；ledger 消费端页（成本看板）与
 // investigator/loop 身份接线落地时回调。
@@ -503,10 +503,22 @@ import (
 // （WithUsageIncident / WithUsageAgentRole）此前只有测试调用，现在 loop、
 // investigator、flow 的生产代码都调它们；test-only +2 是这一组新增的
 // 测试辅助（捕获身份的替身与判据函数的表驱动用例）。没有新的 dead 符号。
+//
+// 971 → 973 / 636 → 636 / 335 → 337：runtime-management-gap 3.2 / 3.3 / 4.5
+// （#185）。机制已写完并有测试，生产调用方待接，各 +1 test-only：
+//
+//	Reclaim         按保留类别回收工作区分区。回收策略的默认值是 design.md
+//	                开放问题 2，未定，所以还没有人调用它
+//	Aggregate       按六个所有者维度聚合磁盘用量。上报节奏是同一开放问题
+//	StatusOf        脱敏流水线的裁决。sanitizer 接进 worker 是后续条目
+//	PatternSources  脱敏模式来源，供与开源审计比对的守卫测试读
+//
+// dead 不动（原样写的 RetentionOf 没有调用方，已删，抵消了新增的 dead）。
+// 这条预算在接线落地时重取。
 const (
-	unreachableBudget    = 971
+	unreachableBudget    = 973
 	deadSymbolBudget     = 636
-	testOnlySymbolBudget = 335
+	testOnlySymbolBudget = 337
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

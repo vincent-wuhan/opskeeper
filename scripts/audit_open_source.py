@@ -102,6 +102,24 @@ DECOY_CREDENTIALS = {
         "letters, so it cannot be a live token, and the exemption is by exact "
         "match -- another ghp_ value in either file is still reported."
     ),
+    "sk-decoy-sanitizer-must-not-reach-evidence": (
+        "a sentinel, not a credential: core/base/pkg/sanitize/sanitize_test.go "
+        "plants it in an error message to assert the task-result sanitizer "
+        "scrubs an OpenAI-shaped key before it reaches evidence, telemetry, logs "
+        "or UI (runtime-management-gap task 4.5). A redaction test has to contain "
+        "the shape it redacts, and this one must keep the shape -- a key that does "
+        "not look like a key proves nothing about the pattern. The exemption is "
+        "by exact match: any other sk- value in that file is still reported."
+    ),
+    "-----BEGIN RSA PRIVATE KEY-----": (
+        "a marker line, not key material: core/base/pkg/sanitize/sanitize_test.go "
+        "plants the BEGIN/END lines of a private-key block (with no key body "
+        "between them) to assert the sanitizer removes the whole block, not just "
+        "the two marker lines. The marker text is what the pattern matches, so "
+        "the test cannot avoid containing it. The exemption is by exact match "
+        "of the marker line -- a block with a real key body is still reported, "
+        "because the body is what makes it a key."
+    ),
     "sk-sentinel-BACKSTOP-MUST-NOT-LOG": (
         "a sentinel, not a credential: plugins/opskeeper-teamharness/mcp/"
         "test_no_credentials.py plants it to assert the MCP server never logs "

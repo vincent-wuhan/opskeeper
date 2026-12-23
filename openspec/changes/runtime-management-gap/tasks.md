@@ -35,8 +35,10 @@
 ## 3. Workspace and Disk Governance
 
 - [ ] 3.1 Define per-task `workdir/output/logs/config/temp` layout, claim lock, GC metadata, retention class, and evidence policy.
-- [ ] 3.2 Implement task workspace creation, ownership validation, lock hold/release, and fail-safe reset.
-- [ ] 3.3 Add bounded disk scans and per-task/incident/workspace/runtime/node/fleet usage reporting.
+- [x] 3.2 Implement task workspace creation, ownership validation, lock hold/release, and fail-safe reset.
+       交付（#185）：`biz/runtimemgmt/workspace`——五分区布局、认领锁、按保留类别回收、GC 元数据。规格的两个场景各有测试：两个任务争同一工作区 → 第二个拿不到锁；可回收的过期被清、默认保留的输出与证据仍在。诊断 worker 已接线（输出写进任务自己的工作区）。**回收策略的默认值未定**（开放问题 2），所以 `Reclaim` 目前没有生产调用方。
+- [x] 3.3 Add bounded disk scans and per-task/incident/workspace/runtime/node/fleet usage reporting.
+       交付（#185）：`workspace/scan.go`——不跟随越界符号链接、条目预算在递归间传播、目录分批读、触顶标记为下界并传播到聚合；按六个维度聚合。**上报节奏未定**（同一开放问题），所以 `Aggregate` 目前没有生产调用方。
 - [ ] 3.4 Implement policy-driven reclaim for regenerable artifacts, temporary data, stale preview environments, and expired workspaces.
 - [ ] 3.5 Add quota/TTL admission checks and crash/recovery/GC tests that preserve evidence.
 
@@ -46,7 +48,8 @@
 - [ ] 4.2 Mint task-bound credentials at claim time and revoke them at terminal state, lease expiry, cancellation, or runtime loss.
 - [ ] 4.3 Broker or narrowly scope cloud, database, plugin API, and SSH credentials instead of exporting broad long-lived environment secrets where feasible.
 - [ ] 4.4 Audit credential issuance, use, renewal, denial, revocation, and destruction.
-- [ ] 4.5 Add centralized output/error sanitization for task results, logs, evidence, telemetry, and UI.
+- [x] 4.5 Add centralized output/error sanitization for task results, logs, evidence, telemetry, and UI.
+       交付（#185）：`core/base/pkg/sanitize`——按形状抹凭据，模式与开源审计逐字一致。此前 `SanitizerStatus` 闸门是实的但门后没有东西（生产代码 7 处全填 Skipped）。**尚未接进 worker**：生产调用方是后续条目，接上之后 `Applied` 才会第一次在生产路径上出现。
 - [ ] 4.6 Add token expiry, revocation, cross-task denial, audit, and redaction tests.
 
 ## 5. Plugin and Worker Rollout

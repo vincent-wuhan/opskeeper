@@ -27,6 +27,7 @@ import (
 	agentteamsstate "github.com/vincent-wuhan/opskeeper/core/manager/biz/agentteams/state"
 	managerbizdemo "github.com/vincent-wuhan/opskeeper/core/manager/biz/demo"
 	bizruntimemgmt "github.com/vincent-wuhan/opskeeper/core/manager/biz/runtimemgmt"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/runtimemgmt/workspace"
 	runtimemgmtstore "github.com/vincent-wuhan/opskeeper/core/manager/data/runtimemgmt/store"
 	runtimemgmtmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
@@ -298,7 +299,7 @@ func TestInventorySnapshotWorkerFullPath(t *testing.T) {
 	// 这里直接替换 handler 的目录以拿到 tmp 路径）。
 	asm.Worker = bizruntimemgmt.NewWorkerRuntime(workerTestUsecase(db), bizruntimemgmt.WorkerConfig{
 		RuntimeID: "test-runtime", TenantID: "t1",
-	}, NewRuntimeInventorySnapshotHandler(db, outDir))
+	}, NewRuntimeInventorySnapshotHandler(db, outDir, "test-runtime"))
 
 	uc := workerTestUsecase(db)
 	res, err := uc.Enqueue(context.Background(), bizruntimemgmt.EnqueueRequest{
@@ -321,7 +322,9 @@ func TestInventorySnapshotWorkerFullPath(t *testing.T) {
 	if err := db.Where("task_id = ?", res.Task.TaskID).First(&result).Error; err != nil {
 		t.Fatalf("read result: %v", err)
 	}
-	wantPath := filepath.Join(outDir, res.Task.TaskID+".json")
+	// 任务 3.2：输出落在**这个任务自己的工作区**的 output 分区里，不再是
+	// 公共根目录下的一个散文件。<outDir>/<taskID>/{work,output,logs,config,temp}
+	wantPath := filepath.Join(outDir, res.Task.TaskID, "output", res.Task.TaskID+".json")
 	if result.OutputRef != wantPath {
 		t.Fatalf("output_ref = %q; want %q", result.OutputRef, wantPath)
 	}
@@ -334,6 +337,36 @@ func TestInventorySnapshotWorkerFullPath(t *testing.T) {
 	}
 	if result.OutputDigest == "" {
 		t.Fatal("output_digest empty; worker must record it")
+	}
+
+	// 工作区的五个分区都在。旧的散文件不在公共根目录里。
+	ws, err := workspace.Open(outDir, res.Task.TaskID)
+	if err != nil {
+		t.Fatalf("workspace was not created for the task: %v", err)
+	}
+	if n := len(ws.Areas()); n != 5 {
+		t.Fatalf("workspace has %d area(s); want 5", n)
+	}
+	for name, dir := range ws.Areas() {
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			t.Errorf("area %q at %q is not a directory (err = %v)", name, dir, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outDir, res.Task.TaskID+".json")); !os.IsNotExist(err) {
+		t.Errorf("output was also written to the shared root; stat err = %v", err)
+	}
+
+	// 任务结束（成功）后锁已归还：下一个任务能拿到同一个工作区。
+	if h, err := ws.Holder(); err != nil || h != "" {
+		t.Errorf("Holder() after the task finished = %q, %v; want released", h, err)
+	}
+	// 元数据记着归属，GC 能知道这个目录是谁的、什么时候建的。
+	meta, err := ws.Metadata()
+	if err != nil {
+		t.Fatalf("Metadata: %v", err)
+	}
+	if meta.TaskID != res.Task.TaskID {
+		t.Errorf("metadata task id = %q; want %q", meta.TaskID, res.Task.TaskID)
 	}
 }
 
@@ -379,9 +412,9 @@ func (e *realStoreExecutor) Execute(ctx context.Context, input managerbizdemo.Pr
 	run := repairpreview.Run{
 		ID: input.RunID, TenantID: input.TenantID, IncidentID: input.IncidentID,
 		ScenarioID: input.ScenarioID, IdempotencyKey: input.IdempotencyKey,
-		TargetFingerprint: input.TargetFingerprint,
-		BranchPrefix:      "preview/" + input.IncidentID,
-		SeedFingerprint:   "sha256:seed-v1",
+		TargetFingerprint:   input.TargetFingerprint,
+		BranchPrefix:        "preview/" + input.IncidentID,
+		SeedFingerprint:     "sha256:seed-v1",
 		WorkloadFingerprint: "sha256:workload-v1", WorkloadRevision: "workload-v1",
 		ControlledLoad: true, IsolationBoundary: "preview-pg",
 		Status: "finished", StartedAt: time.Now().UTC().Add(-time.Minute), FinishedAt: time.Now().UTC(),
