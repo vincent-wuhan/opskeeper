@@ -269,6 +269,23 @@ func (s *Service) ListIncidents(ctx context.Context, _ Caller, in IncidentFilter
 	return out, nil
 }
 
+// ListIncidentsAfter 是 ListIncidents 的键集翻页版：id 严格小于 afterID，
+// 按 id DESC，最多 limit 条。afterID == 0 从头开始。
+func (s *Service) ListIncidentsAfter(ctx context.Context, _ Caller, afterID uint64, limit int) ([]*Incident, error) {
+	if s.uc == nil {
+		return nil, errs.ErrNotWiredYet
+	}
+	rows, err := s.uc.ListIncidentsAfter(ctx, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Incident, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toServiceIncident(r))
+	}
+	return out, nil
+}
+
 // CountIncidents returns the unpaginated total matching the filter.
 // Used by the http handler so list responses can carry the real total
 // alongside the page items.

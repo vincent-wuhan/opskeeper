@@ -49,6 +49,22 @@ func (r *Repo) ListIncidents(ctx context.Context, f biz.IncidentFilter) ([]*mode
 	return out, nil
 }
 
+// ListIncidentsAfter 按 id 键集翻页：id 严格小于 afterID，按 id DESC。
+func (r *Repo) ListIncidentsAfter(ctx context.Context, afterID uint64, limit int) ([]*model.Incident, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	tx := r.db.WithContext(ctx).Model(&model.Incident{}).Order("id DESC").Limit(limit)
+	if afterID > 0 {
+		tx = tx.Where("id < ?", afterID)
+	}
+	var out []*model.Incident
+	if err := tx.Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CountIncidents returns total matching rows ignoring Limit/Offset.
 // Mirrors ListIncidents's filter predicate so the per-page list and the
 // global count stay in sync — fixes the "badge says 1 but page shows 9"

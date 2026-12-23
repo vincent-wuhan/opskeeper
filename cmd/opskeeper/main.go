@@ -218,6 +218,7 @@ import (
 	managerserveragentteams "github.com/vincent-wuhan/opskeeper/core/manager/server/agentteams"
 	managerserveraiops "github.com/vincent-wuhan/opskeeper/core/manager/server/aiops"
 	managerserveralert "github.com/vincent-wuhan/opskeeper/core/manager/server/alert"
+	"github.com/vincent-wuhan/opskeeper/core/manager/server/alert/paperclip"
 	managerserverapproval "github.com/vincent-wuhan/opskeeper/core/manager/server/approval"
 	managerserverchatdiagnose "github.com/vincent-wuhan/opskeeper/core/manager/server/chatdiagnose"
 	managerserverdataguard "github.com/vincent-wuhan/opskeeper/core/manager/server/dataguard"
@@ -4069,6 +4070,18 @@ func main() {
 				nodeAgentHandler.Register(protected)
 			}
 			alertHandler.Register(protected)
+			// paperclip 只读镜像：给 Paperclip 的 OpsKeeper 集成插件提供它
+			// 期望的只读聚合契约（opskeeper-paperclip-feasibility 3.2 只读部分）。
+			// 鉴权是 OPSKEEPER_PAPERCLIP_TOKEN（只读服务身份、路径精确限定），
+			// 在 auth.Middleware 里放行。NewHandler 在 ConsoleOrigin 或 Token
+			// 为空时返回 nil（fail closed）：没有它们端点造不出约定必填的
+			// opskeeperUrl/token 通路，注册一个半残路由比不注册更糟。
+			if h := paperclip.NewHandler(alertSvc, alertSvc,
+				manageralertdata.NewInvestigationRepo(db),
+				paperclip.Config{ConsoleOrigin: cfg.PublicURL, Token: os.Getenv("OPSKEEPER_PAPERCLIP_TOKEN")},
+			); h != nil {
+				h.Register(protected)
+			}
 			loopHTTPHandler.Register(protected)
 			managerserverloop.RegisterAdminRoutes(protected, managerserverloop.AdminRouteDeps{
 				Enabled:    loopAdminEnabled,

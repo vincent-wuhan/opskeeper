@@ -37,6 +37,14 @@ type ChannelFilter struct {
 //     PR-D retry worker drains.
 type Repo interface {
 	ListIncidents(ctx context.Context, filter IncidentFilter) ([]*model.Incident, error)
+	// ListIncidentsAfter 按 id 键集翻页：返回 id 严格小于 afterID 的事件，
+	// 按 id DESC，最多 limit 条。afterID == 0 表示从头（最大的 id）开始。
+	//
+	// 与 ListIncidents 的页码翻页的区别在「插入不进位」：OFFSET 按
+	// last_fired_at 排，一条新事件插在中间会让后面整页被挤位（旧页的
+	// 行被推到下一页 → 漏；或者重复）。id 自增、单调、不复用，按它翻页
+	// 不会。
+	ListIncidentsAfter(ctx context.Context, afterID uint64, limit int) ([]*model.Incident, error)
 	// CountIncidents returns the number of incidents matching the
 	// filter's predicate (Status / Severity / DeviceID / RuleKey),
 	// ignoring Limit / Offset — used to drive the "global open count"
