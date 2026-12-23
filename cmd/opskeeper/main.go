@@ -376,22 +376,12 @@ func main() {
 		log.Error("run migrations", slog.Any("err", err))
 		os.Exit(1)
 	}
-	// PiG 运行时装配（pig-runtime-adapter 2.2）：默认零环境变量即
+	// PiG 运行时装装（pig-runtime-adapter 2.2）：默认零环境变量即
 	// no-op；显式启用但工件缺失/摘要漂移是启动错误（fail closed）。
-	pigAsm, err := assemblePigRuntime(db)
-	if err != nil {
-		log.Error("pig runtime assembly", slog.Any("err", err))
-		os.Exit(1)
-	}
-	if pigAsm != nil {
-		defer func() {
-			if cerr := pigAsm.Close(); cerr != nil {
-				log.Warn("pig: closing the process driver", slog.Any("err", cerr))
-			}
-		}()
-		log.Info("pig runtime enabled",
-			slog.String("runtime_id", pigAsm.Driver.Descriptor().RuntimeID))
-	}
+	//
+	// 装配点在这里而不是迁移之后：切片 B 起，PiG 的治理网关需要审计链
+	// 端口（auditUC），而审计链在下面才建出来。网关没有审计面与静默
+	// 放行不可区分，所以装配必须等它就位。
 	sqlDB, errDB := db.DB()
 
 	// Platform-base-ha: Redis client (used by leader.Manager and any
@@ -688,6 +678,26 @@ func main() {
 	}
 	auditUC := managerbizaudit.New(auditRepo, log.With(slog.String("comp", "audit")),
 		managerbizaudit.WithChain(auditChainKey, auditChainStore))
+	// PiG 运行时装配（pig-runtime-adapter 2.2 / 切片 B）：默认零环境变量
+	// 即 no-op；显式启用但工件缺失/摘要漂移是启动错误（fail closed）。
+	//
+	// 装配点在这里而不是迁移之后：切片 B 起 PiG 的治理网关需要审计链端口
+	// （auditUC），而审计链在下面才建出来。网关没有审计面与静默放行不可
+	// 区分，所以装配必须等它就位。
+	pigAsm, err := assemblePigRuntime(db, auditUC)
+	if err != nil {
+		log.Error("pig runtime assembly", slog.Any("err", err))
+		os.Exit(1)
+	}
+	if pigAsm != nil {
+		defer func() {
+			if cerr := pigAsm.Close(); cerr != nil {
+				log.Warn("pig: closing the process driver", slog.Any("err", cerr))
+			}
+		}()
+		log.Info("pig runtime enabled",
+			slog.String("runtime_id", pigAsm.Driver.Descriptor().RuntimeID))
+	}
 	// HLD-017 propose-confirm inbox: the human approval queue for dangerous
 	// actions (agent cloud-shell, mutating host commands, skill installs,
 	// MCP calls). Built here, next to the audit log, because the chat

@@ -245,9 +245,13 @@ type ExecuteOutcome struct {
 	Dispatched bool
 	// ProposalID 是 proposal 行 id（ProposalRequired 路径）。
 	ProposalID string
-	// ResultSHA256 是分发结果的哈希（原文不进 outcome）。
+	// ResultSHA256 是分发结果的哈希（落库与审计只见它）。
 	ResultSHA256 string
-	Err          error
+	// Result 是分发结果的原文。它只在进程内活一次：调用方（切片 B 的
+	// 裁决服务）要把它交回发请求的那一侧，而那一侧要的正是原文。落库
+	// 仍然只落哈希——台账要的是「可比对」，不是「可重放」。
+	Result string
+	Err    error
 }
 
 // ErrProposalRequired 表示调用已落 proposal 待人工批准，本轮不执行。
@@ -306,6 +310,7 @@ func (g *ToolGateway) Execute(ctx context.Context, request ToolCallRequest) Exec
 	result, err := g.dispatch.Dispatch(ctx, admit.Tool, request)
 	outcome.Dispatched = true
 	outcome.Err = err
+	outcome.Result = result
 	outcome.ResultSHA256 = HashToolPayload(result)
 	status := model.ToolCallStatusSuccess
 	if err != nil {

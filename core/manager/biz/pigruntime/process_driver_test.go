@@ -189,9 +189,14 @@ func readFakeStdin(t *testing.T, driver *ProcessDriver) []string {
 
 // TestProcessDriverEnvironmentIsPIGOnly 证明进程环境不继承宿主凭据或
 // Provider 配置，只保留 PiG 身份与只读语义。
+//
+// 切片 B 之后多一项：裁决 socket 的路径（wire.GateSocketEnv）。它不是
+// 凭据也不是身份——路径本身说明不了谁是谁，裁决用的身份来自 Manager 的
+// 记录——但它确实是子进程能碰到治理面的唯一入口，所以必须由 Manager 写，
+// 且只能写这一条。这一项仍然不许带别的宿主变量。
 func TestProcessDriverEnvironmentIsPIGOnly(t *testing.T) {
 	driver, request := processDriverFixture(t, "turn-stop.jsonl")
-	for _, item := range driver.processEnvironment(request) {
+	for _, item := range driver.processEnvironment(request, noTaskGate{}) {
 		if !strings.HasPrefix(item, "PIG_") {
 			t.Fatalf("子进程环境越界: %q", item)
 		}

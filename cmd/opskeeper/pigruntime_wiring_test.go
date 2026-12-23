@@ -6,16 +6,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/audit"
 	pigruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/pigruntime"
 	runtimemgmtstore "github.com/vincent-wuhan/opskeeper/core/manager/data/runtimemgmt/store"
 	runtimemgmtmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
+
+// fakePigAuditSink 是 audit.Sink 的内存 fake。装配根现在要求治理网关有
+// 审计面（切片 B），所以装配测试必须给它一个。
+type fakePigAuditSink struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (f *fakePigAuditSink) Emit(_ context.Context, ev audit.Event) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, ev)
+}
+
+func (f *fakePigAuditSink) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.events)
+}
 
 // newPigTestDB 建一个带 runtimemgmt 两张表的真实 sqlite 库——归一层的
 // 落库断言要有真 gorm 行可比对，内存 fake 证明不了表形状。
@@ -101,9 +122,86 @@ func pigEnvMapWithHeartbeat(artifact, digest, heartbeatIntervalMS string) func(s
 			return "pig:manager-1"
 		case envPigHeartbeatIntervalMS:
 			return heartbeatIntervalMS
+		case envPigGateExtension:
+			return pigExtensionSourceDir("opskeeper-gate")
+		case envPigHostToolsExtension:
+			return pigExtensionSourceDir("opskeeper-host-tools")
 		default:
 			return ""
 		}
+	}
+}
+
+// pigExtensionSourceDir 是 core/pig/extensions/<name> 相对本包的路径：装配
+// 根在 cmd/opskeeper，测试从这里往上两层找仓库根。
+func pigExtensionSourceDir(name string) string {
+	return filepath.Join("..", "..", "core", "pig", "extensions", name)
+}
+
+// TestPigAssemblyRequiresBothExtensionSources 钉住切片 B 的装配契约：
+// 两个扩展的源码目录都必须给，缺一个是启动错误——「只加载存在的那个」
+// 会让治理悄悄缺席，比启动失败更危险。
+func TestPigAssemblyRequiresBothExtensionSources(t *testing.T) {
+	db := newPigTestDB(t)
+	artifact, digest := writeFakePiGArtifact(t, "")
+	base := pigEnvMap(artifact, digest)
+	for name, drop := range map[string]func(func(string) string) func(string) string{
+		"no gate courier": func(env func(string) string) func(string) string {
+			return func(key string) string {
+				if key == envPigGateExtension {
+					return ""
+				}
+				return env(key)
+			}
+		},
+		"no host tools": func(env func(string) string) func(string) string {
+			return func(key string) string {
+				if key == envPigHostToolsExtension {
+					return ""
+				}
+				return env(key)
+			}
+		},
+		"gate courier without go.mod": func(env func(string) string) func(string) string {
+			return func(key string) string {
+				if key == envPigGateExtension {
+					return t.TempDir()
+				}
+				return env(key)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := buildPigRuntime(db, &fakePigAuditSink{}, drop(base)); err == nil {
+				t.Fatal("an assembly with an incomplete extension set was accepted")
+			}
+		})
+	}
+}
+
+// TestPigAssemblyLoadsExactlyTheTwoNamedExtensions 钉住启动参数：先
+// `--no-extensions`（关掉一切环境发现），再 -e 恰好两个目录——没有第三个。
+func TestPigAssemblyLoadsExactlyTheTwoNamedExtensions(t *testing.T) {
+	db := newPigTestDB(t)
+	artifact, digest := writeFakePiGArtifact(t, "")
+	asm, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMap(artifact, digest))
+	if err != nil {
+		t.Fatalf("buildPigRuntime() error = %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+	args := asm.LaunchArguments
+	if len(args) != 5 || args[0] != "--no-extensions" {
+		t.Fatalf("launch arguments = %q, want --no-extensions followed by two --extension pairs", args)
+	}
+	var names []string
+	for i := 1; i < len(args); i += 2 {
+		if args[i] != "--extension" {
+			t.Fatalf("launch arguments = %q, want --extension pairs", args)
+		}
+		names = append(names, filepath.Base(args[i+1]))
+	}
+	if len(names) != 2 || names[0] != "opskeeper-gate" || names[1] != "opskeeper-host-tools" {
+		t.Fatalf("loaded extensions = %q, want exactly opskeeper-gate and opskeeper-host-tools", names)
 	}
 }
 
@@ -111,7 +209,7 @@ func pigEnvMapWithHeartbeat(artifact, digest, heartbeatIntervalMS string) func(s
 // 装配返回 (nil, nil)，注册表无行。
 func TestPigAssemblyDisabledByDefault(t *testing.T) {
 	db := newPigTestDB(t)
-	asm, err := buildPigRuntime(db, func(string) string { return "" })
+	asm, err := buildPigRuntime(db, &fakePigAuditSink{}, func(string) string { return "" })
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
 	}
@@ -128,7 +226,7 @@ func TestPigAssemblyDisabledByDefault(t *testing.T) {
 // TestPigAssemblyRejectsIncompleteConfig 钉住启用但三元组缺失即启动错误。
 func TestPigAssemblyRejectsIncompleteConfig(t *testing.T) {
 	db := newPigTestDB(t)
-	if _, err := buildPigRuntime(db, pigEnvMap("", strings.Repeat("a", 64))); err == nil {
+	if _, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMap("", strings.Repeat("a", 64))); err == nil {
 		t.Fatal("incomplete env was accepted")
 	}
 }
@@ -137,7 +235,7 @@ func TestPigAssemblyRejectsIncompleteConfig(t *testing.T) {
 func TestPigAssemblyRejectsDigestDrift(t *testing.T) {
 	db := newPigTestDB(t)
 	artifact, _ := writeFakePiGArtifact(t, "")
-	if _, err := buildPigRuntime(db, pigEnvMap(artifact, strings.Repeat("b", 64))); err == nil {
+	if _, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMap(artifact, strings.Repeat("b", 64))); err == nil {
 		t.Fatal("digest drift was accepted")
 	}
 }
@@ -148,7 +246,7 @@ func TestPigAssemblyRejectsDigestDrift(t *testing.T) {
 func TestPigLifecycleNormalizationEndToEnd(t *testing.T) {
 	db := newPigTestDB(t)
 	artifact, digest := writeFakePiGArtifact(t, "")
-	asm, err := buildPigRuntime(db, pigEnvMapWithHeartbeat(artifact, digest, "100"))
+	asm, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMapWithHeartbeat(artifact, digest, "100"))
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
 	}
@@ -239,7 +337,7 @@ func TestPigLifecycleNormalizationEndToEnd(t *testing.T) {
 func TestPigLifecycleDriverTerminalIsAlwaysSanitized(t *testing.T) {
 	db := newPigTestDB(t)
 	artifact, digest := writeFakePiGArtifact(t, "")
-	asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
+	asm, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMap(artifact, digest))
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
 	}
@@ -295,7 +393,7 @@ func TestPigLifecycleDriverTerminalIsAlwaysSanitized(t *testing.T) {
 func TestPigCapabilityAdmissionEndToEnd(t *testing.T) {
 	db := newPigTestDB(t)
 	artifact, digest := writeFakePiGArtifactWithCapabilities(t, "", "")
-	asm, err := buildPigRuntime(db, pigEnvMap(artifact, digest))
+	asm, err := buildPigRuntime(db, &fakePigAuditSink{}, pigEnvMap(artifact, digest))
 	if err != nil {
 		t.Fatalf("buildPigRuntime() error = %v", err)
 	}

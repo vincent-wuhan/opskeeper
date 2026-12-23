@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vincent-wuhan/opskeeper/core/wire"
 )
 
 var (
@@ -58,6 +60,9 @@ type processExecution struct {
 	events        chan LifecycleEvent
 	stdin         io.WriteCloser
 	lastHeartbeat time.Time
+	// gate 是这次执行的裁决服务。进程结束时它跟着收掉：socket 与它的
+	// 目录是一次性的，留着就是一个别的进程还能连上的门。
+	gate TaskGate
 	// terminal / cancelled 由 ProcessDriver.mu 保护：Cancel 与 pump 两个
 	// goroutine 都会读写。
 	terminal  bool
@@ -161,23 +166,34 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 	launchCtx, cancel := context.WithTimeout(ctx, time.Until(request.Deadline))
 	args := append([]string{"--mode", "rpc"}, d.config.LaunchArguments...)
 	command := exec.CommandContext(launchCtx, d.config.PinnedArtifact, args...)
-	command.Env = d.processEnvironment(request)
+	// 裁决服务（切片 B）：它必须在进程起来之前就绪——子进程可能在第一行
+	// 输出之前就发第一次工具调用，那时门必须已经开着。socket 属于这次
+	// 执行，进程结束时一起收掉。
+	gate, err := d.openTaskGate(ctx, request)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	command.Env = d.processEnvironment(request, gate)
 	command.Stdout = nil
 	command.Stderr = &bytes.Buffer{}
 
 	stdin, err := command.StdinPipe()
 	if err != nil {
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
 	if err := command.Start(); err != nil {
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
@@ -189,12 +205,14 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 		command: command,
 		events:  events,
 		stdin:   stdin,
+		gate:    gate,
 	}
 	d.mu.Lock()
 	if d.closing || len(d.active) >= d.descriptor.MaxConcurrency {
 		d.mu.Unlock()
 		_ = command.Process.Kill()
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		_ = command.Wait()
 		return nil, ErrLaunchFailed
@@ -205,6 +223,30 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 	go d.pump(execution, stdout, launchCtx, request)
 	return events, nil
 }
+
+// openTaskGate 为这次执行开裁决服务。没装配 provider 时返回一个空门
+// （socket 路径为空串），子进程因此拿不到门路径——那不是放行，是让
+// opskeeper-gate 拒绝一切调用。
+func (d *ProcessDriver) openTaskGate(ctx context.Context, request LaunchRequest) (TaskGate, error) {
+	if d.config.GateProvider == nil {
+		return noTaskGate{}, nil
+	}
+	gate, err := d.config.GateProvider.OpenTaskGate(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("%w: task gate: %v", ErrLaunchFailed, err)
+	}
+	if gate == nil || gate.SocketPath() == "" || gate.ToolSocketPath() == "" {
+		return nil, fmt.Errorf("%w: task gate returned incomplete socket paths", ErrLaunchFailed)
+	}
+	return gate, nil
+}
+
+// noTaskGate 是「没有裁决服务」的零值门：没有路径，没有 socket。
+type noTaskGate struct{}
+
+func (noTaskGate) SocketPath() string     { return "" }
+func (noTaskGate) ToolSocketPath() string { return "" }
+func (noTaskGate) Close() error           { return nil }
 
 // Health 返回当前驱动级健康观察；没有活动进程时如实报告 Offline。
 func (d *ProcessDriver) Health(context.Context) (HealthReport, error) {
@@ -319,7 +361,16 @@ func (d *ProcessDriver) writeCommand(execution *processExecution, payload map[st
 	_, _ = execution.stdin.Write(line)
 }
 
-func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
+// processEnvironment 组装子进程的环境。
+//
+// 它是「子进程继承不到宿主任何东西」这条不变量的落点：这里列出的每一项
+// 都是 Manager 亲手写下的治理事实，没有一项来自宿主的继承环境。
+//
+// 唯一一项不是 PIG_ 前缀的是 wire.GateSocketEnv——裁决 socket 的路径。
+// 它不是凭据也不是身份：路径本身说明不了谁是谁（裁决用的身份来自
+// Manager 的记录，见 gate_service.go），但它确实是子进程能碰到治理面的
+// 唯一入口，所以必须由 Manager 写、且只能写这一条。
+func (d *ProcessDriver) processEnvironment(request LaunchRequest, gate TaskGate) []string {
 	values := []string{
 		"PIG_RUNTIME_ID=" + d.descriptor.RuntimeID,
 		"PIG_TENANT_ID=" + request.Semantics.TenantID,
@@ -344,6 +395,17 @@ func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
 	if len(d.descriptor.SandboxProfile.AllowedNetworkHosts) > 0 {
 		values = append(values, "PIG_ALLOWED_HOSTS="+
 			strings.Join(d.descriptor.SandboxProfile.AllowedNetworkHosts, ","))
+	}
+	// 两条通道的路径（切片 B）。没有裁决服务时不下发这两项：子进程拿不到
+	// 门路径，opskeeper-gate 因此拒绝一切调用；拿不到执行通道的路径，承载
+	// 工具的扩展每次调用都报错——两者都是拒绝，不是放行。
+	if gate != nil {
+		if path := gate.SocketPath(); path != "" {
+			values = append(values, wire.GateSocketEnv+"="+path)
+		}
+		if path := gate.ToolSocketPath(); path != "" {
+			values = append(values, wire.ToolSocketEnv+"="+path)
+		}
 	}
 	return values
 }
@@ -373,6 +435,11 @@ func (d *ProcessDriver) pump(execution *processExecution, stdout io.Reader, laun
 		d.mu.Lock()
 		delete(d.active, execution.taskID)
 		d.mu.Unlock()
+		// 裁决服务随进程一起收掉：socket 文件与它的 0700 目录是一次性
+		// 的，留下来就是一个下一次执行之外的进程还能连上的门。
+		if execution.gate != nil {
+			_ = execution.gate.Close()
+		}
 		execution.cancel()
 		close(execution.events)
 	}()

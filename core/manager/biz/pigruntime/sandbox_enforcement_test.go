@@ -30,7 +30,7 @@ func TestProcessDriverEnvironmentDropsInjectedHostSecrets(t *testing.T) {
 	for key, value := range injected {
 		t.Setenv(key, value)
 	}
-	env := driver.processEnvironment(request)
+	env := driver.processEnvironment(request, noTaskGate{})
 	if len(env) == 0 {
 		t.Fatal("processEnvironment returned nothing")
 	}
@@ -54,7 +54,7 @@ func TestProcessDriverEnvironmentDropsInjectedHostSecrets(t *testing.T) {
 func TestProcessDriverEnvironmentCarriesAllowedHosts(t *testing.T) {
 	driver, request := processDriverFixture(t, "turn-stop.jsonl")
 	driver.descriptor.SandboxProfile.AllowedNetworkHosts = []string{"prom.internal", "loki.internal"}
-	env := driver.processEnvironment(request)
+	env := driver.processEnvironment(request, noTaskGate{})
 	var got string
 	for _, item := range env {
 		if strings.HasPrefix(item, "PIG_ALLOWED_HOSTS=") {
@@ -72,7 +72,7 @@ func TestProcessDriverEnvironmentCarriesAllowedHosts(t *testing.T) {
 func TestProcessDriverEnvironmentOmitsAllowedHostsWhenUnset(t *testing.T) {
 	driver, request := processDriverFixture(t, "turn-stop.jsonl")
 	driver.descriptor.SandboxProfile.AllowedNetworkHosts = nil
-	for _, item := range driver.processEnvironment(request) {
+	for _, item := range driver.processEnvironment(request, noTaskGate{}) {
 		if strings.HasPrefix(item, "PIG_ALLOWED_HOSTS=") {
 			t.Fatalf("empty AllowedNetworkHosts still emitted %q", item)
 		}

@@ -17,13 +17,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
 	"gorm.io/gorm"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/audit"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
 	pigruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/pigruntime"
+	pigruntimedata "github.com/vincent-wuhan/opskeeper/core/manager/data/pigruntime"
 	runtimemgmtmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
 
@@ -38,12 +42,31 @@ const (
 	// DefaultHeartbeatIntervalMS（5000），只在需要更快看到健康推进的
 	// 环境（测试、低延迟健康探针）才需要设。非数字或负数是装配错误。
 	envPigHeartbeatIntervalMS = "OPSKEEPER_PIG_HEARTBEAT_INTERVAL_MS"
+	// envPigGateExtension / envPigHostToolsExtension 是 PiG 以 `-e` 显式
+	// 加载的两个扩展的**源码目录**（切片 B）。PiG 对 Go 扩展是从源码
+	// 构建的（builder.go：目录里有 go.mod 就 `go build`，产物缓存在
+	// PIG_HOME 下），所以这里给的是目录，不是二进制；仓库里没有、也
+	// 不该有构建产物。
+	//
+	// 两个都必须给，缺一个就是装配错误：没有 opskeeper-gate，「能不能
+	// 跑」的检查在子进程里就不存在；没有 opskeeper-host-tools，模型看
+	// 不到 pig.host.status，调用无从发起。「只加载存在的那个」不是选项
+	// ——那是一个自认启用了治理却缺一半的部署。
+	envPigGateExtension      = "OPSKEEPER_PIG_GATE_EXTENSION"
+	envPigHostToolsExtension = "OPSKEEPER_PIG_HOST_TOOLS_EXTENSION"
 )
 
 // PigRuntimeAssembly 是一次成功装配的句柄。nil 字段全部合法；Close 幂等。
 type PigRuntimeAssembly struct {
 	Driver *pigruntime.ProcessDriver
 	Sink   *pigruntime.LifecycleSink
+	// Gate 是裁决服务的接缝（切片 B）。它挂在驱动上：驱动在每次 Launch
+	// 时为这次执行开一个只属于它的 socket，并把路径写进子进程环境。
+	Gate pigruntime.TaskGateProvider
+	// LaunchArguments 是驱动启动 PiG 时的额外参数（不含 `--mode rpc`）：
+	// 切片 B 起是 `--no-extensions` 加两个 `-e <dir>`。放在句柄上是为了
+	// 装配测试能断言「加载的恰好是这两个、没有环境发现」。
+	LaunchArguments []string
 }
 
 // Close 收拢驱动终态；装配未启用时是 no-op。
@@ -64,9 +87,12 @@ var (
 // 返回 (nil, nil)；显式启用但工件缺失/漂移返回错误（启动失败，不降级
 // 静默——一个自认启用了 PiG 却悄悄没有它的部署比启动失败更危险）。
 // sync.Once 保证 main 路径只装配一次；测试直接调 buildPigRuntime。
-func assemblePigRuntime(db *gorm.DB) (*PigRuntimeAssembly, error) {
+//
+// auditSink 是治理网关的审计链端口（切片 B）：它必须在装配时就位，所以
+// main 路径把 PiG 装配放在审计用例之后。
+func assemblePigRuntime(db *gorm.DB, auditSink audit.Sink) (*PigRuntimeAssembly, error) {
 	pigAsmOnce.Do(func() {
-		pigAsm, pigAsmErr = buildPigRuntime(db, environ())
+		pigAsm, pigAsmErr = buildPigRuntime(db, auditSink, environ())
 	})
 	return pigAsm, pigAsmErr
 }
@@ -75,8 +101,8 @@ func assemblePigRuntime(db *gorm.DB) (*PigRuntimeAssembly, error) {
 func environ() func(string) string { return os.Getenv }
 
 // buildPigRuntime 是无状态装配体：从 env 读启用开关与工件三元组并构造
-// 驱动 + 归一层。默认关闭返回 (nil, nil)。
-func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly, error) {
+// 驱动 + 归一层 + 裁决服务接缝。默认关闭返回 (nil, nil)。
+func buildPigRuntime(db *gorm.DB, auditSink audit.Sink, env func(string) string) (*PigRuntimeAssembly, error) {
 	if strings.TrimSpace(env(envPigRuntimeEnabled)) != "true" {
 		return nil, nil
 	}
@@ -96,6 +122,35 @@ func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly,
 		}
 		heartbeatInterval = parsed
 	}
+	// 治理网关的证据面（切片 B）。审计链是硬要求：没有审计面的网关与
+	// 静默放行不可区分，所以装配期就拒绝，而不是等到第一次工具调用。
+	if auditSink == nil {
+		return nil, errors.New("pig runtime enabled but no audit sink is wired for the tool gateway")
+	}
+	manifest := pigFirstSliceManifest()
+	roles := []pigruntime.RoleAllowlist{{
+		Role:  "investigator",
+		Tools: []string{"opskeeper.host.status"},
+	}}
+	// 裁决服务接缝（切片 B）：网关的证据面（台账、审计、限流、清单、角色
+	// 准入表、工具实现）只有装配根知道，驱动只知道「这次执行是谁、钉死
+	// 了什么」，两者在这里相遇。
+	dispatcher, err := pigruntime.NewHostStatusDispatcher(&pigRuntimeStoreAdapter{db: db}, runtimeID)
+	if err != nil {
+		return nil, fmt.Errorf("pig tool dispatcher: %w", err)
+	}
+	gate := &pigGateProvider{
+		manifest:   manifest,
+		roles:      roles,
+		ledger:     pigruntimedata.NewBizToolCallLedger(db),
+		auditSink:  auditSink,
+		limiter:    decorators.NewTokenBucketLimiter(decorators.DefaultRateLimit),
+		dispatcher: dispatcher,
+	}
+	launchArguments, err := pigExtensionLaunchArguments(env)
+	if err != nil {
+		return nil, err
+	}
 	config := pigruntime.Config{
 		Enabled:             true,
 		Mode:                pigruntime.ModeExecutable,
@@ -104,6 +159,12 @@ func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly,
 		HeartbeatWindow:     30,
 		LaunchTimeoutMS:     30_000,
 		HeartbeatIntervalMS: heartbeatInterval,
+		GateProvider:        gate,
+		// 启动参数（切片 B）：`--no-extensions` 关掉一切环境发现
+		// （~/.pig/agent/extensions、<cwd>/.pig/extensions、settings），
+		// 只保留 -e 显式点名的两个——与沙箱的 NoAmbientDiscovery 同一
+		// 立场：一个掉进 agent 目录的文件不能变成模型可调的工具。
+		LaunchArguments: append([]string{"--no-extensions"}, launchArguments...),
 	}
 	// 首切片身份策略：工件摘要即发布身份——版本取摘要前 12 位；能力
 	// 摘要取首切片固定只读清单（pig.host.status → opskeeper.host.status）
@@ -116,7 +177,7 @@ func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly,
 		Kind:             pigruntime.RuntimeKindPiG,
 		Version:          digest[:12],
 		ReleaseDigest:    digest,
-		CapabilityDigest: pigruntime.ComputeCapabilityDigest(pigFirstSliceManifest()),
+		CapabilityDigest: pigruntime.ComputeCapabilityDigest(manifest),
 		MaxConcurrency:   2,
 		SandboxProfile: pigruntime.SandboxProfile{
 			NoAmbientDiscovery:  true,
@@ -137,17 +198,121 @@ func buildPigRuntime(db *gorm.DB, env func(string) string) (*PigRuntimeAssembly,
 	// 观察侧不配置——它来自 PiG 注册/心跳事件自带的 Capabilities。
 	sink, err := pigruntime.NewLifecycleSinkWithAdmission(
 		&pigRuntimeStoreAdapter{db: db}, descriptor, pigruntime.AdmissionConfig{
-			Manifest: pigFirstSliceManifest(),
-			Roles: []pigruntime.RoleAllowlist{{
-				Role:  "investigator",
-				Tools: []string{"opskeeper.host.status"},
-			}},
+			Manifest: manifest,
+			Roles:    roles,
 		})
 	if err != nil {
 		_ = driver.Close()
 		return nil, fmt.Errorf("pig lifecycle sink: %w", err)
 	}
-	return &PigRuntimeAssembly{Driver: driver, Sink: sink}, nil
+	return &PigRuntimeAssembly{Driver: driver, Sink: sink, Gate: gate, LaunchArguments: config.LaunchArguments}, nil
+}
+
+// pigExtensionLaunchArguments 把两个扩展目录拼成 PiG 的 `-e <dir>` 参数。
+//
+// 目录得真的存在且带 go.mod：PiG 对不存在的 -e 路径是「报一个缺失、其余
+// 照常加载」（configured_resources.go 的 missing 列表），也就是说一个写错
+// 的路径不会让 PiG 启动失败，只会让治理悄悄缺席。装配期检查目录是为了把
+// 这个错误从「运行时静默」提前到「启动失败」。
+func pigExtensionLaunchArguments(env func(string) string) ([]string, error) {
+	var args []string
+	for _, item := range []struct{ env, what string }{
+		{envPigGateExtension, "gate courier"},
+		{envPigHostToolsExtension, "host tools"},
+	} {
+		dir := strings.TrimSpace(env(item.env))
+		if dir == "" {
+			return nil, fmt.Errorf("pig runtime enabled but %s (%s extension source) is unset", item.env, item.what)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+			return nil, fmt.Errorf("pig runtime: %s must point at the %s extension's source directory (with go.mod): %w",
+				item.env, item.what, err)
+		}
+		args = append(args, "--extension", dir)
+	}
+	return args, nil
+}
+
+// pigGateProvider 是 Manager 侧裁决服务的装配根实现（切片 B.1/B.2）。
+//
+// 它握着网关的全部证据面依赖——台账、审计、限流、清单、角色准入表、工具
+// 实现——因为这些住在别的域里，只有装配根同时看得见它们。
+type pigGateProvider struct {
+	manifest   pigruntime.CapabilityManifest
+	roles      []pigruntime.RoleAllowlist
+	ledger     pigruntime.ToolCallLedger
+	auditSink  audit.Sink
+	limiter    decorators.Limiter
+	dispatcher pigruntime.ToolDispatcher
+}
+
+// OpenTaskGate 为一次执行开一个只属于它的裁决服务。
+//
+// 身份来自 LaunchRequest.Semantics——那是驱动在 Launch 时钉下的东西，
+// 不是子进程自报的。暴露集在这里按角色对账出来（清单 ∩ 角色准入表），
+// 因为对账需要发布清单与准入表，而它们是 Manager 侧的事实。
+func (p *pigGateProvider) OpenTaskGate(
+	_ context.Context,
+	request pigruntime.LaunchRequest,
+) (pigruntime.TaskGate, error) {
+	exposed, err := p.exposedFor(request.Semantics.Role)
+	if err != nil {
+		return nil, err
+	}
+	scope := pigruntime.TaskScope{
+		TaskID:    request.Semantics.TaskID,
+		Semantics: request.Semantics,
+		Snapshot:  request.Execution,
+		Manifest:  p.manifest,
+		Exposed:   exposed,
+	}
+	gateway, err := pigruntime.NewToolGateway(pigruntime.GatewayConfig{
+		Snapshot: request.Execution,
+		// 租户来自任务钉住的作用域。RuntimeRecord 没有租户维度（runtime
+		// 是平台级资产），任务才是租户内的工作——所以这次执行的租户事实
+		// 在语义里，不在注册行里。
+		TenantID:   request.Semantics.TenantID,
+		Manifest:   p.manifest,
+		Exposed:    exposed,
+		Roles:      p.roles,
+		ReadOnly:   request.Execution.Release.Sandbox.ReadOnly,
+		Limiter:    p.limiter,
+		Ledger:     p.ledger,
+		AuditSink:  p.auditSink,
+		Dispatcher: p.dispatcher,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// 两条通道（gate + broker）在同一个私有目录里，共用这一个网关：
+	// 一次调用会被裁决两次，两次都过同一个网关的七道闸、落同一张台账。
+	return pigruntime.NewTaskChannels(scope, gateway, pigruntime.ChannelOptions{})
+}
+
+// exposedFor 按角色算出此刻的暴露集。
+//
+// 角色不在准入表里 → 暴露集为空 → 这个角色的任何调用都是 undeclared。
+// 观察侧不参与：真 PiG 不发能力观察（切片 A 的既定事实），暴露集只能
+// 来自 Manager 自己的清单与准入表。
+func (p *pigGateProvider) exposedFor(role string) ([]pigruntime.ExposedTool, error) {
+	var allowlist pigruntime.RoleAllowlist
+	found := false
+	for _, entry := range p.roles {
+		if entry.Role == role {
+			allowlist = entry
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	result, err := pigruntime.ReconcileCapabilities(
+		p.manifest, nil, allowlist, pigruntime.AdmissionPolicy{})
+	if err != nil {
+		return nil, err
+	}
+	return result.Exposed, nil
 }
 
 // ConsumePigEvents 把一次 Launch 的事件流归一到注册表与任务终态。
