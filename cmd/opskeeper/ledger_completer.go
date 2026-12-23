@@ -10,10 +10,11 @@ import (
 
 	pigmodel "github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 
+	"github.com/vincent-wuhan/opskeeper/core/domains/biz/setting"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
 	manageraiopsdata "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
 	"github.com/vincent-wuhan/opskeeper/core/manager/observability/otelgenai"
-	"github.com/vincent-wuhan/opskeeper/core/domains/biz/setting"
+	"github.com/vincent-wuhan/opskeeper/core/ports"
 
 	"gorm.io/gorm"
 )
@@ -32,15 +33,26 @@ import (
 // and the Capture site re-checks nothing because the writer was built
 // enabled; the restart asymmetry is the price of a default path that
 // never allocates).
+// newLedgerCompleter 返回装饰过的 Completer，以及同一个账本写入器上的
+// 用量观测器（ai-observability B 组）。
+//
+// 观测器第二个返回的原因是 chat 的模型调用不从 Completer 走：chat kernel
+// 直接调 provider，只有它自己的结算点知道这次调用花了多少。它经
+// ports.UsageObserver 报出来，装配根把观测器接到 kernel 的 Deps 上。两者
+// 共用同一个 usagewriter.Writer，所以 chat 的行和 investigator / loop 的行
+// 落在同一张表、同一套批量与失败计数里。
+//
+// 开关关闭时两者都是"不接线"的形态：Completer 不带账本，观测器为 nil
+// （kernel 不观测）。同一行的开关同时管住两条路径。
 func newLedgerCompleter(
 	registry pigmodel.Completer,
 	db *gorm.DB,
 	settingSvc *setting.Service,
 	rootCtx context.Context,
 	log *slog.Logger,
-) pigmodel.Completer {
+) (pigmodel.Completer, ports.UsageObserver) {
 	if !settingSvc.AgentUsageLedgerEnabled(rootCtx) {
-		return otelgenai.NewClient(registry)
+		return otelgenai.NewClient(registry), nil
 	}
 	// Cost slice (ai-observability 4.2): the writer prices each row at
 	// flush time against the table in effect at the row's own TS — the
@@ -62,5 +74,5 @@ func newLedgerCompleter(
 		writer.Close()
 	}()
 	log.Info("llm: usage ledger capture armed (admin flag on); rows persist to ai_usage_records with batched flush")
-	return otelgenai.NewClientWithLedger(registry, newLedgerSink(writer), "chat")
+	return otelgenai.NewClientWithLedger(registry, newLedgerSink(writer), "chat"), newUsageObserver(writer)
 }

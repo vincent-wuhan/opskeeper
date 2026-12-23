@@ -229,6 +229,77 @@ func (u *TranscriptUsage) Add(next TranscriptUsage) {
 	}
 }
 
+// ModelCallUsage is what one settled model call cost, as the kernel saw it.
+//
+// It is the unit the usage ledger stores a row per: not a turn total, not a
+// running sum. TranscriptUsage is the token accounting of that row;
+// ModelCallUsage adds what the ledger needs to attribute the row and to
+// separate a healthy call from a slow or failed one. The split is the same
+// one the ledger itself makes between "how much" and "what happened".
+//
+// What is deliberately absent: a route id, a span id, a key fingerprint.
+// Those belong to the layers a chat model call does not pass through — the
+// HTTP route and the OpenTelemetry span the decorator sits inside — and the
+// kernel has no honest value for them. A field here would have to be filled
+// with a guess, and a ledger that guesses its attribution columns is worse
+// than one that leaves them empty, because an empty column can be seen.
+type ModelCallUsage struct {
+	// TranscriptUsage is the token accounting of this one call.
+	TranscriptUsage
+	// ProviderID is the catalog id of the provider that answered.
+	ProviderID string
+	// ModelRequested is the model the caller asked for; ModelServed is the
+	// one the provider says answered. They differ when a provider routes a
+	// model name to another model, which is the case the two columns exist
+	// for.
+	ModelRequested string
+	ModelServed    string
+	// TotalMs is wall-clock from the call starting to its reply settling.
+	// It is -1 when the start was never observed — the kernel times a call
+	// by the moment its stream was opened, and a reply that reaches it
+	// without that moment (a message replayed from a transcript, or a
+	// provider that answered before the stream function was entered) has
+	// no duration to report. -1 rather than 0 because 0 is a real duration
+	// and a ledger that cannot tell them apart averages both.
+	TotalMs int64
+	// TTFTMs is wall-clock from the call starting to the first content
+	// event. -1 when unobserved: a call that failed before producing
+	// anything has no first token, and that is different from a first token
+	// that arrived instantly.
+	TTFTMs int64
+	// Failed reports that the call produced an error reply. A failed call
+	// is reported, with its usage (a provider that reported nothing reports
+	// zero): the ledger's error rate is a count of rows, and a call dropped
+	// on failure makes that rate look better than the provider is.
+	Failed bool
+	// ErrorMessage is the provider's error text when Failed. It is the
+	// message the model would have seen, not a classified code: the ledger
+	// classifies upstream errors itself, from this text.
+	ErrorMessage string
+}
+
+// Unobserved is the value of a duration that was never measured. See
+// ModelCallUsage.TotalMs.
+const Unobserved int64 = -1
+
+// UsageObserver receives one ModelCallUsage per settled model call.
+//
+// It is the kernel's one point of contact with the usage ledger. The kernel
+// does not know what a ledger row is, where it is stored, or what it costs
+// to write; it reports what a call cost and lets the host decide what to do
+// with that. The host's writer is asynchronous and batched by design, so
+// Observe must not block on storage, and the kernel treats an error from it
+// as something to log and nothing more — the provider has already been paid,
+// and no second action makes the bill smaller. Turning the reply into an
+// error because its accounting failed would trade a real answer for a
+// missing row.
+//
+// Optional: a Deps without one records nothing, exactly as a Deps without a
+// Spender charges nothing.
+type UsageObserver interface {
+	Observe(ctx context.Context, sessionID string, usage ModelCallUsage) error
+}
+
 // TokenRecorder charges settled usage to a budget ledger.
 //
 // It is the other half of BudgetChecker, and it is declared as a separate

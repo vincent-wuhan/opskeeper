@@ -2,6 +2,7 @@ package pigagent
 
 import (
 	"context"
+	"time"
 
 	"github.com/MichaelKinsy/PiG/agent"
 
@@ -59,6 +60,25 @@ type Deps struct {
 	// It is how the console's tool table is populated without the kernel
 	// knowing its schema. Optional: nil records nothing.
 	Recorder ports.ToolCallRecorder
+	// Observe receives what each model call cost, once it settles. It is
+	// how the usage ledger sees chat at all: the chat kernel calls the
+	// provider directly and does not pass through the ledger decorator that
+	// every other model caller goes through. Optional: nil records nothing.
+	//
+	// It sits beside Spender and is not merged into it. Spender answers
+	// "how many tokens do I charge against today's cap" — one integer, the
+	// console's daily ceiling. Observe answers "what did this one call cost
+	// and who made it" — the five token segments, the provider, the models,
+	// the durations. Folding the second into the first would make the
+	// console's cap depend on the ledger's shape, and the ledger's rows
+	// depend on a cap that rounds them to a count.
+	Observe ports.UsageObserver
+	// ObserveTimeout bounds one Observe call. Zero means unbounded, which
+	// keeps the kernel's behaviour what it was: the observer is told not to
+	// block, and a host that builds one which does is choosing that for
+	// itself. A host that wants the turn protected from its own ledger sets
+	// this.
+	ObserveTimeout time.Duration
 }
 
 // DepsProvider supplies the host services for one turn.

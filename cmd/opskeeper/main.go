@@ -1134,7 +1134,7 @@ func main() {
 	// asymmetry the dump hook chose (the default path must not grow a
 	// queue it never uses). The identity chain itself is stamped per turn
 	// by chatruntime (stampUsageIdentity) and read off ctx here.
-	llmClient := newLedgerCompleter(modelRegistry, db, settingSvc, rootCtx, log)
+	llmClient, chatUsageObserver := newLedgerCompleter(modelRegistry, db, settingSvc, rootCtx, log)
 
 	// manager/edge biz + service + server.
 	edgeRepo := manageredgedata.NewRepo(db)
@@ -2335,7 +2335,7 @@ func main() {
 			PiGRuntime:             pigRuntime,
 			Sensitivity:            readerGate,
 			StreamOptionsDecorator: modelRegistry.StreamOptionsDecorator(),
-		}, dailyBudget)
+		}, dailyBudget, chatUsageObserver)
 		if rterr != nil {
 			log.Warn("aiops runtime build failed — falling back to legacy kernel", slog.Any("err", rterr))
 			kernel = managersvcaiops.KernelLegacy
@@ -5563,6 +5563,10 @@ func buildAIOpsRuntime(
 	resolver *managerbizsetting.LLMSettingsResolver,
 	wiring kernelWiring,
 	dailyBudget *llm.InMemoryBudget,
+	// observe receives what each chat model call cost. Passed in rather than
+	// built here: the ledger writer it writes through is the one the model
+	// plane assembled, and there is one of it.
+	observe ports.UsageObserver,
 ) (*aiopschatruntime.Runtime, error) {
 	// 1. Model availability. The loop resolves its per-turn model through
 	//    the settings-backed PiG registry (pigRegistry) on every call, so
@@ -5713,6 +5717,7 @@ func buildAIOpsRuntime(
 			Sessions:               sessions,
 			Audit:                  wiring.Audit,
 			Budget:                 kernelBudget,
+			Observe:                observe,
 			Model:                  cfg.OpenAI.Model,
 			Driver:                 wiring.Kernel,
 			PiGRuntime:             wiring.PiGRuntime,

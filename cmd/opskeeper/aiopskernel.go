@@ -88,6 +88,10 @@ type agentKernelInput struct {
 	// Budget is the per-day token cap. Optional; nil runs unbudgeted, which
 	// is what "no cap configured" means.
 	Budget agentkernel.TokenBudget
+
+	// Observe receives what each chat model call cost (ai-observability B 组).
+	// Optional: nil means the kernel does not observe.
+	Observe ports.UsageObserver
 	// Model is stamped onto assistant rows so the console can attribute an
 	// answer. Optional.
 	Model string
@@ -158,6 +162,7 @@ func kernelHost(in agentKernelInput, persister *agentkernel.Persister) agentkern
 		// "no ceiling" answer.
 		Budget:  budget,
 		Spender: spender,
+		Observe: in.Observe,
 		// The persister is also the tool-call recorder: a call row is
 		// unreachable without the assistant row id that only the transcript
 		// write observes.

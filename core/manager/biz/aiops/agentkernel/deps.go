@@ -50,6 +50,10 @@ type Host struct {
 	Spender ports.TokenRecorder
 	// Recorder observes each call from admission to settle. Optional.
 	Recorder ports.ToolCallRecorder
+	// Observe receives what each model call cost, once it settles. Optional:
+	// nil records nothing. It is the usage ledger's only view of chat, which
+	// does not pass through the Completer decorator.
+	Observe ports.UsageObserver
 }
 
 // Provider returns the kernel's deps callback, or an error when the host is
@@ -73,6 +77,7 @@ func (h Host) Provider() (pigagent.DepsProvider, error) {
 			Budget:   h.Budget,
 			Spender:  h.Spender,
 			Recorder: h.Recorder,
+			Observe:  h.Observe,
 		}, nil
 	}, nil
 }

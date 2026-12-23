@@ -176,7 +176,7 @@ func (k *Kernel) Run(ctx context.Context, req ports.AgentRequest) (*TurnResult, 
 	// The stream options carry the per-request credential, so the same
 	// StreamFn works for every provider and a key rotation between the
 	// agent's construction and its first request is still observed.
-	gate := &runState{mapper: mapper, sink: sink, deps: deps, host: k.runHost(), req: req}
+	gate := &runState{mapper: mapper, sink: sink, deps: deps, host: k.runHost(), req: req, turnCtx: ctx}
 	if model != nil {
 		gate.model = model.ID
 	}
@@ -187,7 +187,7 @@ func (k *Kernel) Run(ctx context.Context, req ports.AgentRequest) (*TurnResult, 
 		SystemPrompt:    req.SystemPrompt,
 		MaxTurns:        maxTurns,
 		SessionID:       req.SessionID,
-		DefaultStreamFn: streamFnWith(streamOpts),
+		DefaultStreamFn: streamFnWith(streamOpts, func(time.Time) { gate.callStarted(gate.now()) }),
 		OnEvent:         gate.onEvent,
 		OnMessagePersist: func(msg agent.AgentMessage) error {
 			return gate.persist(msg)
@@ -412,10 +412,22 @@ func nowMillis() int64 { return time.Now().UnixMilli() }
 // the registry attached, and would fail outright for any provider outside
 // the fixed OpenAI/Anthropic/Google/Bedrock/Mistral set — including a
 // self-hosted gateway, which is the normal ops deployment.
-func streamFnWith(opts ai.StreamOptions) agent.StreamFn {
+// streamFnWith wraps the provider's stream in the per-request options.
+//
+// onStart, when not nil, is called as the call opens its stream — the only
+// moment the kernel is on the path between "the model was asked" and "the
+// model answered". It is where a model call's wall-clock starts; the reply
+// that follows carries its own end timestamp, and the ledger's total_ms is
+// the difference. Measuring around this function's return instead would
+// time only the opening of the stream — the reply is consumed by PiG after
+// this returns — and report a few milliseconds for a call that took seconds.
+func streamFnWith(opts ai.StreamOptions, onStart func(time.Time)) agent.StreamFn {
 	return func(ctx context.Context, model *ai.Model, transcript ai.TranscriptContext, callOpts ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
 		if model == nil || model.Provider == nil {
 			return nil, fmt.Errorf("pigagent: model has no provider")
+		}
+		if onStart != nil {
+			onStart(time.Now())
 		}
 		// The per-request options are the base; the loop's own options win
 		// on the fields it computes (model cost, tool choice, sampling).
