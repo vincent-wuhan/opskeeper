@@ -515,10 +515,20 @@ import (
 //
 // dead 不动（原样写的 RetentionOf 没有调用方，已删，抵消了新增的 dead）。
 // 这条预算在接线落地时重取。
+//
+// 973 → 971 / 635 / 336（pig-runtime-adapter 切片 B）：.Manager 的治理
+// 工关第一次有了生产调用方——NewTaskChannels / NewToolGateway / Admit /
+// Execute / NewHostStatusDispatcher / NewBizToolCallLedger 从 test-only/dead
+// 进入生产调用图（裁决服务在每次 Launch 时由 pigGateProvider 开出）。
+// dead -4 是同一件事的另一面：NewTaskChannels、NewHostStatusDispatcher、
+// NewBizToolCallLedger（原 dead）与 ToolGateProvider（原 dead 的接口名）
+// 各退一格；NewToolGateway 从 test-only 挪进生产，所以 testOnly -1。
+// ConsumePigEvents 仍是 test-only——消费循环属于装配根，生产侧的
+// Launch 调用方还没点亮，这是切片 C 的活，不是欠债。
 const (
-	unreachableBudget    = 973
-	deadSymbolBudget     = 636
-	testOnlySymbolBudget = 337
+	unreachableBudget    = 971
+	deadSymbolBudget     = 635
+	testOnlySymbolBudget = 336
 )
 
 // TestTheUnreachableSymbolCountNeverGrows is the gate decision 199 declined to

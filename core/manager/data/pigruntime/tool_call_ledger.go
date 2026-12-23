@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	bizpigruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/pigruntime"
@@ -31,11 +32,19 @@ func NewBizToolCallLedger(db *gorm.DB) bizpigruntime.ToolCallLedger {
 
 var _ bizpigruntime.ToolCallLedger = (*ToolCallLedgerStore)(nil)
 
-// RecordStart 落起始行并返回 correlation id（模型 BeforeCreate 补
-// UUID）。Status 由 Decision 推导：blocked 裁决永不分发，起始行即
-// 终态；allowed/proposal_required 起始为 dispatched，等 RecordEnd 回填。
+// RecordStart 落起始行并返回 correlation id。Status 由 Decision 推导：
+// blocked 裁决永不分发，起始行即终态；allowed/proposal_required 起始为
+// dispatched，等 RecordEnd 回填。
+//
+// ID 在这里铸造，而不是等模型的 BeforeCreate 钩子。Validate 要求 ID 非空
+// （它是 RecordEnd 回填时按它找行的 correlation token），而钩子要到 Create
+// 时才跑——先校验后建行，会让**每一次**起始行都校验失败。这个 store 此前
+// 没有测试，所以它一直这样；网关对「起始行写不进去」是 fail closed，于是
+// 真实环境里每一次 PiG 工具调用都被拒绝，而用内存 fake 的网关测试全绿。
+// 钩子留着兜别的建行路径，本函数不再依赖它。
 func (s *ToolCallLedgerStore) RecordStart(ctx context.Context, start bizpigruntime.ToolCallStart) (string, error) {
 	rec := model.ToolCallRecord{
+		ID:               uuid.NewString(),
 		RuntimeID:        start.RuntimeID,
 		TaskID:           start.TaskID,
 		TenantID:         start.TenantID,

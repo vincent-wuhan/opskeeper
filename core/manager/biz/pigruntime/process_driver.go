@@ -5,16 +5,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vincent-wuhan/opskeeper/core/wire"
 )
 
 var (
@@ -58,6 +64,9 @@ type processExecution struct {
 	events        chan LifecycleEvent
 	stdin         io.WriteCloser
 	lastHeartbeat time.Time
+	// gate 是这次执行的裁决服务。进程结束时它跟着收掉：socket 与它的
+	// 目录是一次性的，留着就是一个别的进程还能连上的门。
+	gate TaskGate
 	// terminal / cancelled 由 ProcessDriver.mu 保护：Cancel 与 pump 两个
 	// goroutine 都会读写。
 	terminal  bool
@@ -161,23 +170,34 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 	launchCtx, cancel := context.WithTimeout(ctx, time.Until(request.Deadline))
 	args := append([]string{"--mode", "rpc"}, d.config.LaunchArguments...)
 	command := exec.CommandContext(launchCtx, d.config.PinnedArtifact, args...)
-	command.Env = d.processEnvironment(request)
+	// 裁决服务（切片 B）：它必须在进程起来之前就绪——子进程可能在第一行
+	// 输出之前就发第一次工具调用，那时门必须已经开着。socket 属于这次
+	// 执行，进程结束时一起收掉。
+	gate, err := d.openTaskGate(ctx, request)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	command.Env = d.processEnvironment(request, gate)
 	command.Stdout = nil
 	command.Stderr = &bytes.Buffer{}
 
 	stdin, err := command.StdinPipe()
 	if err != nil {
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
 	if err := command.Start(); err != nil {
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		return nil, fmt.Errorf("%w: %v", ErrLaunchFailed, err)
 	}
@@ -189,12 +209,14 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 		command: command,
 		events:  events,
 		stdin:   stdin,
+		gate:    gate,
 	}
 	d.mu.Lock()
 	if d.closing || len(d.active) >= d.descriptor.MaxConcurrency {
 		d.mu.Unlock()
 		_ = command.Process.Kill()
 		_ = stdin.Close()
+		_ = gate.Close()
 		cancel()
 		_ = command.Wait()
 		return nil, ErrLaunchFailed
@@ -205,6 +227,30 @@ func (d *ProcessDriver) Launch(ctx context.Context, request LaunchRequest) (<-ch
 	go d.pump(execution, stdout, launchCtx, request)
 	return events, nil
 }
+
+// openTaskGate 为这次执行开裁决服务。没装配 provider 时返回一个空门
+// （socket 路径为空串），子进程因此拿不到门路径——那不是放行，是让
+// opskeeper-gate 拒绝一切调用。
+func (d *ProcessDriver) openTaskGate(ctx context.Context, request LaunchRequest) (TaskGate, error) {
+	if d.config.GateProvider == nil {
+		return noTaskGate{}, nil
+	}
+	gate, err := d.config.GateProvider.OpenTaskGate(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("%w: task gate: %v", ErrLaunchFailed, err)
+	}
+	if gate == nil || gate.SocketPath() == "" || gate.ToolSocketPath() == "" {
+		return nil, fmt.Errorf("%w: task gate returned incomplete socket paths", ErrLaunchFailed)
+	}
+	return gate, nil
+}
+
+// noTaskGate 是「没有裁决服务」的零值门：没有路径，没有 socket。
+type noTaskGate struct{}
+
+func (noTaskGate) SocketPath() string     { return "" }
+func (noTaskGate) ToolSocketPath() string { return "" }
+func (noTaskGate) Close() error           { return nil }
 
 // Health 返回当前驱动级健康观察；没有活动进程时如实报告 Offline。
 func (d *ProcessDriver) Health(context.Context) (HealthReport, error) {
@@ -319,7 +365,16 @@ func (d *ProcessDriver) writeCommand(execution *processExecution, payload map[st
 	_, _ = execution.stdin.Write(line)
 }
 
-func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
+// processEnvironment 组装子进程的环境。
+//
+// 它是「子进程继承不到宿主任何东西」这条不变量的落点：这里列出的每一项
+// 都是 Manager 亲手写下的治理事实，没有一项来自宿主的继承环境。
+//
+// 唯一一项不是 PIG_ 前缀的是 wire.GateSocketEnv——裁决 socket 的路径。
+// 它不是凭据也不是身份：路径本身说明不了谁是谁（裁决用的身份来自
+// Manager 的记录，见 gate_service.go），但它确实是子进程能碰到治理面的
+// 唯一入口，所以必须由 Manager 写、且只能写这一条。
+func (d *ProcessDriver) processEnvironment(request LaunchRequest, gate TaskGate) []string {
 	values := []string{
 		"PIG_RUNTIME_ID=" + d.descriptor.RuntimeID,
 		"PIG_TENANT_ID=" + request.Semantics.TenantID,
@@ -344,6 +399,17 @@ func (d *ProcessDriver) processEnvironment(request LaunchRequest) []string {
 	if len(d.descriptor.SandboxProfile.AllowedNetworkHosts) > 0 {
 		values = append(values, "PIG_ALLOWED_HOSTS="+
 			strings.Join(d.descriptor.SandboxProfile.AllowedNetworkHosts, ","))
+	}
+	// 两条通道的路径（切片 B）。没有裁决服务时不下发这两项：子进程拿不到
+	// 门路径，opskeeper-gate 因此拒绝一切调用；拿不到执行通道的路径，承载
+	// 工具的扩展每次调用都报错——两者都是拒绝，不是放行。
+	if gate != nil {
+		if path := gate.SocketPath(); path != "" {
+			values = append(values, wire.GateSocketEnv+"="+path)
+		}
+		if path := gate.ToolSocketPath(); path != "" {
+			values = append(values, wire.ToolSocketEnv+"="+path)
+		}
 	}
 	return values
 }
@@ -373,6 +439,11 @@ func (d *ProcessDriver) pump(execution *processExecution, stdout io.Reader, laun
 		d.mu.Lock()
 		delete(d.active, execution.taskID)
 		d.mu.Unlock()
+		// 裁决服务随进程一起收掉：socket 文件与它的 0700 目录是一次性
+		// 的，留下来就是一个下一次执行之外的进程还能连上的门。
+		if execution.gate != nil {
+			_ = execution.gate.Close()
+		}
 		execution.cancel()
 		close(execution.events)
 	}()
@@ -601,16 +672,106 @@ func (d *ProcessDriver) emitTerminalEvent(
 	}
 }
 
-// HashArtifact 计算固定工件 SHA-256；驱动用它拒绝漂移或可变来源。
+// pigArtifactDigestPrefix 域分离本哈希与系统里任何其它 sha256：PiG 工件的
+// 摘要不能被重放为插件树的摘要（pluginmanifest.TreeDigest 有它自己的前缀），
+// 反之亦然。
+const pigArtifactDigestPrefix = "opskeeper.io/pig-runtime-artifact/v1\n"
+
+// HashArtifact 计算固定工件的摘要；驱动用它拒绝漂移或可变来源。
+//
+// 工件可以是**文件**（摘要 = 域前缀 + 文件内容，与历史行为同形，只是多了
+// 前缀），也可以是**目录**（自包含工件：启动器 + PiG 二进制 +（可选）受管
+// go 工具链）。目录摘要沿 pluginmanifest.TreeDigest 的三条框架纪律——
+// 长度前缀（「文件 ab 内容 c」与「文件 a 内容 bc」不同哈希）、按路径定序
+// （walk 顺序不是稳定输入）、拒绝符号链接（它指向的东西在部署机和管理机
+// 上可以不同）——并且记录可执行位：那是唯一一个改变构建行为的 mode，记
+// umask 派生位会让摘要取决于解包的机器。
 func HashArtifact(path string) (string, error) {
-	file, err := os.Open(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	h := sha256.New()
+	_, _ = io.WriteString(h, pigArtifactDigestPrefix)
+	if !info.IsDir() {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		if _, err := io.Copy(h, file); err != nil {
+			return "", err
+		}
+		return hex.EncodeToString(h.Sum(nil)), nil
+	}
+	entries, err := collectArtifactTree(path)
+	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	if len(entries) == 0 {
+		return "", fmt.Errorf("%s: the artifact directory is empty, so there is nothing to pin", path)
+	}
+	writeArtifactField(h, fmt.Sprintf("%d", len(entries)))
+	for _, e := range entries {
+		writeArtifactField(h, e.relPath)
+		writeArtifactField(h, e.mode)
+		writeArtifactField(h, fmt.Sprintf("%d", e.size))
+		h.Write(e.content)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// artifactEntry 是目录工件里的一个普通文件，已读入。
+type artifactEntry struct {
+	relPath string
+	mode    string // "x" 可执行，"-" 其它
+	size    int64
+	content []byte
+}
+
+// collectArtifactTree 收集 root 下的普通文件，按路径排序，遇到符号链接报错。
+func collectArtifactTree(root string) ([]artifactEntry, error) {
+	var out []artifactEntry
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is a symlink: what it points at can differ between machines, and the digest would not say which one", path)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		mode := "-"
+		if info.Mode()&0o100 != 0 {
+			mode = "x"
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, artifactEntry{relPath: filepath.ToSlash(rel), mode: mode, size: info.Size(), content: content})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].relPath < out[j].relPath })
+	return out, nil
+}
+
+// writeArtifactField 以长度前缀写入一个字段。
+func writeArtifactField(h io.Writer, s string) {
+	var len8 [8]byte
+	binary.LittleEndian.PutUint64(len8[:], uint64(len(s)))
+	_, _ = h.Write(len8[:])
+	_, _ = h.Write([]byte(s))
 }

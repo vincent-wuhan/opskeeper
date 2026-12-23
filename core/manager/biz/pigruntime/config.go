@@ -36,6 +36,15 @@ type Config struct {
 	// 负责「进程活着但沉默」的那段（模型思考、工具执行中）。0 表示
 	// 取默认值；负数拒绝。
 	HeartbeatIntervalMS int
+
+	// GateProvider 是任务裁决服务的开缝（切片 B）。非 nil 时，Launch 为
+	// 这次执行开一个只属于它的 unix socket，并把路径写进子进程环境的
+	// wire.GateSocketEnv；进程结束时 socket 被清理。
+	//
+	// nil 时子进程拿不到门路径。这不是「放行」：opskeeper-gate 在没有
+	// socket 时拒绝一切调用（失败闭合），所以缺网关表现为拒绝，不是
+	// 静默放行。生产装配总是提供它。
+	GateProvider TaskGateProvider
 }
 
 // DefaultHeartbeatIntervalMS 是 HeartbeatIntervalMS 为 0 时的取值。

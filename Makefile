@@ -1017,6 +1017,7 @@ module-race: ## 对新模块跑竞态检测（supervisor 重启循环是并发�
 
 PIG_MODULES := . core core/base core/domains core/edge core/extension core/faults core/floor core/harness core/manager core/pig \
 	core/pig/extensions/opskeeper-gate \
+	core/pig/extensions/opskeeper-host-tools \
 	core/pig/extensions/opskeeper-sre-readonly \
 	core/pig/extensions/opskeeper-sre-middleware \
 	core/pig/extensions/opskeeper-sre-observability \

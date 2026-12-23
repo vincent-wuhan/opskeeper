@@ -245,9 +245,13 @@ type ExecuteOutcome struct {
 	Dispatched bool
 	// ProposalID 是 proposal 行 id（ProposalRequired 路径）。
 	ProposalID string
-	// ResultSHA256 是分发结果的哈希（原文不进 outcome）。
+	// ResultSHA256 是分发结果的哈希（落库与审计只见它）。
 	ResultSHA256 string
-	Err          error
+	// Result 是分发结果的原文。它只在进程内活一次：调用方（切片 B 的
+	// 裁决服务）要把它交回发请求的那一侧，而那一侧要的正是原文。落库
+	// 仍然只落哈希——台账要的是「可比对」，不是「可重放」。
+	Result string
+	Err    error
 }
 
 // ErrProposalRequired 表示调用已落 proposal 待人工批准，本轮不执行。
@@ -306,6 +310,7 @@ func (g *ToolGateway) Execute(ctx context.Context, request ToolCallRequest) Exec
 	result, err := g.dispatch.Dispatch(ctx, admit.Tool, request)
 	outcome.Dispatched = true
 	outcome.Err = err
+	outcome.Result = result
 	outcome.ResultSHA256 = HashToolPayload(result)
 	status := model.ToolCallStatusSuccess
 	if err != nil {
@@ -333,6 +338,38 @@ func (g *ToolGateway) recordEnd(ctx context.Context, ledgerID, status, resultSHA
 		ErrorMessage: message,
 		EndedAt:      time.Now(),
 	})
+}
+
+// RecordAdmitted 把一次**只裁决**的调用收尾为 admitted。
+//
+// 给裁决通道用：那条通道过同一套闸、回答「能不能跑」，然后把执行留给
+// 另一条通道。它放行时 Admit 已写下起始行，但没有任何后续会去收尾那一
+// 行——执行不归它管——于是那一行会永远停在 dispatched：一张统计在途调用
+// 的表因此永远多出一条，而它从未分发过任何东西。admitted 是这条防线的
+// 真实事实：它放行了，它的事做完了。
+//
+// 只对 AdmitAllowed 有效。其它裁决各有自己的收尾人或本来就没有起始行：
+// AdmitBlocked 在 Admit 里以 blocked 落行，AdmitProposalRequired 由
+// RecordProposalSeen 收尾。传进来的 ledgerID 为空（没有起始行可收尾）时
+// 什么也不做。
+func (g *ToolGateway) RecordAdmitted(ctx context.Context, admit AdmitResult) {
+	if admit.Decision != AdmitAllowed || admit.LedgerID == "" {
+		return
+	}
+	g.recordEnd(ctx, admit.LedgerID, model.ToolCallStatusAdmitted, "", nil, ToolCallRequest{})
+}
+
+// RecordProposalSeen 把一次只裁决通道看到的「已记为待审批」收尾。
+//
+// 裁决通道对 ProposalRequired 回答「本轮不执行」。它的起始行由 Admit 写
+// 下，同样没有执行会来收尾。收尾状态沿用执行通道对同一裁决的写法
+// （dispatched + 说明），不另造一个值：这一行的事实是「有一笔待审批的
+// 调用」，两张通道对它的描述应当一样。
+func (g *ToolGateway) RecordProposalSeen(ctx context.Context, admit AdmitResult, reason error) {
+	if admit.Decision != AdmitProposalRequired || admit.LedgerID == "" {
+		return
+	}
+	g.recordEnd(ctx, admit.LedgerID, model.ToolCallStatusDispatched, "", reason, ToolCallRequest{})
 }
 
 // SetProposalSink 注入 proposal 台账（后续切片装配；本切片测试注入
