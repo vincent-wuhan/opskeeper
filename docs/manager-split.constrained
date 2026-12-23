@@ -35,7 +35,11 @@
 #
 #   候选                              组内 import   跨组 import   切断的硬约束
 #   docs/manager-split.proposed 53 6 0 / 0
-#   docs/manager-split.constrained 60 4 0 / 0
+#   docs/manager-split.constrained 61 4 0 / 0
+#
+# pig-runtime-adapter 切片 B（#187）：组内 60 → 61。host_status 工具读 runtime 记录，
+# 在 pigruntime → runtimemgmt 这条既有边上多了一条 import；两者在 constrained 里同组。
+# 跨组与切断的硬约束不变。
 #
 # ai-observability 预算切片重取了这两行：aiops 域多了 3 条组内 import
 # （biz/aiops/usagebudget），组内 50 → 53、57 → 60；跨组与切断的硬约束不变。
