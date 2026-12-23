@@ -38,6 +38,17 @@ func TestToolCallRecordValidateAcceptsBlocked(t *testing.T) {
 	}
 }
 
+func TestToolCallRecordValidateAcceptsAdmitted(t *testing.T) {
+	// 裁决通道放行的行：已收尾，无执行。
+	rec := validToolCallRecord()
+	rec.Status = ToolCallStatusAdmitted
+	ended := rec.StartedAt.Add(time.Millisecond)
+	rec.EndedAt = &ended
+	if err := rec.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v, want nil", err)
+	}
+}
+
 func TestToolCallRecordValidateAcceptsProposalRequired(t *testing.T) {
 	rec := validToolCallRecord()
 	rec.Decision = ToolCallDecisionProposalRequired
@@ -68,6 +79,12 @@ func TestToolCallRecordValidateRejectsInconsistent(t *testing.T) {
 		"unknown status": func(r *ToolCallRecord) { r.Status = "paused" },
 		"blocked status with allowed decision": func(r *ToolCallRecord) {
 			r.Status = ToolCallStatusBlocked
+		},
+		"admitted status with blocked decision": func(r *ToolCallRecord) {
+			// 一个被拒的裁决不会被「准入」。
+			r.Status = ToolCallStatusAdmitted
+			r.Decision = ToolCallDecisionBlocked
+			r.DenyReason = "cross_incident"
 		},
 		"ended before started": func(r *ToolCallRecord) {
 			ended := r.StartedAt.Add(-time.Second)

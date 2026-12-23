@@ -472,6 +472,11 @@ func (c *TaskChannels) adjudicate(line []byte) wire.GateVerdict {
 	defer cancel()
 
 	admit := c.gateway.Admit(ctx, c.scope.project(request.ToolName, request.Arguments))
+	// 这条通道只裁决。放行与「已记为待审批」各有一行起始行，而执行不归它
+	// 管——没有人会来收尾它们。这里收尾：放行是 admitted，待审批沿用执行
+	// 通道对同一裁决的写法。拒绝的行在 Admit 里已经以 blocked 落定。
+	c.gateway.RecordAdmitted(ctx, admit)
+	c.gateway.RecordProposalSeen(ctx, admit, ErrProposalRequired)
 	return gateVerdictOf(admit)
 }
 

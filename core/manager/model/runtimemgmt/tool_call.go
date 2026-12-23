@@ -61,8 +61,9 @@ type ToolCallRecord struct {
 	StartedAt time.Time  `gorm:"not null;column:started_at"`
 	EndedAt   *time.Time `gorm:"column:ended_at"`
 
-	// Status 是调用状态闭集：dispatched（已分发未收尾）/ blocked（闸上
-	// 被拒，永不分发）/ success / error / timeout。
+	// Status 是调用状态闭集：dispatched（已分发未收尾）/ admitted（裁决
+	// 放行且该通道不负责执行，行已收尾）/ blocked（闸上被拒，永不分发）/
+	// success / error / timeout。
 	Status string `gorm:"size:16;not null;default:dispatched;column:status"`
 
 	// Decision 是 Admit 裁决：allowed / blocked。与 Status 分开——
@@ -90,6 +91,15 @@ func (ToolCallRecord) TableName() string { return "runtimemgmt_pig_tool_calls" }
 const (
 	// ToolCallStatusDispatched 已分发未收尾。
 	ToolCallStatusDispatched = "dispatched"
+	// ToolCallStatusAdmitted 裁决放行，且写下这一行的通道不负责执行。
+	//
+	// 它与 dispatched 的区别是「谁来收尾」。一次工具调用被裁决两次——
+	// 裁决通道只回答「能不能跑」，执行通道过同一套闸后真的去跑——执行通道
+	// 的行由执行收尾（success / error / timeout），裁决通道的行没有后续：
+	// 它放行了，它的事就做完了。让这一行停在 dispatched 是把它说成
+	// 「已分发、还没回来」，而它从未分发任何东西；一张统计「在途调用」
+	// 的表会因此永远多出一条。
+	ToolCallStatusAdmitted = "admitted"
 	// ToolCallStatusBlocked 在闸上被拒，永不分发。
 	ToolCallStatusBlocked = "blocked"
 	// ToolCallStatusSuccess 分发后成功。
@@ -131,12 +141,17 @@ func (r ToolCallRecord) Validate() error {
 		return ErrToolCallInvalid
 	}
 	switch r.Status {
-	case ToolCallStatusDispatched, ToolCallStatusBlocked, ToolCallStatusSuccess,
-		ToolCallStatusError, ToolCallStatusTimeout:
+	case ToolCallStatusDispatched, ToolCallStatusAdmitted, ToolCallStatusBlocked,
+		ToolCallStatusSuccess, ToolCallStatusError, ToolCallStatusTimeout:
 	default:
 		return ErrToolCallInvalid
 	}
 	if r.Status == ToolCallStatusBlocked && r.Decision != ToolCallDecisionBlocked {
+		return ErrToolCallInvalid
+	}
+	// admitted 只能是放行的结论：一个被拒的裁决不会被「准入」。
+	// （proposal_required 的行由执行通道以 dispatched 收尾，不走这里。）
+	if r.Status == ToolCallStatusAdmitted && r.Decision == ToolCallDecisionBlocked {
 		return ErrToolCallInvalid
 	}
 	if r.EndedAt != nil && r.EndedAt.Before(r.StartedAt) {

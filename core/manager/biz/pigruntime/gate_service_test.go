@@ -19,6 +19,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/audit"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/tools/decorators"
+	model "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 	"github.com/vincent-wuhan/opskeeper/core/wire"
 )
 
@@ -542,5 +543,86 @@ func dispatcherCalls(dispatcher ToolDispatcher) int {
 		return 0
 	default:
 		return 0
+	}
+}
+
+// ---- gate 通道放行的行：收尾为 admitted，而不是停在 dispatched ----
+//
+// 一次调用被裁决两次（gate + broker），各落一行。broker 通道的行由执行收尾；
+// gate 通道只裁决、不执行，它放行时写下的起始行此前没有任何东西去收尾，
+// 永远停在 status=dispatched——对一条「已放行」的裁决来说这是个半真半假的
+// 描述：dispatched 的意思是「已分发、未收尾」，而 gate 通道根本没有分发任何东西。
+// admitted 是这条防线的真实事实：它放行了，它的事做完了。
+
+// TestAGateChannelAllowIsConcludedAsAdmitted: 放行的裁决行立刻收尾，
+// 状态是 admitted，带收尾时刻。
+func TestAGateChannelAllowIsConcludedAsAdmitted(t *testing.T) {
+	fx := newBrokerFixture(t, nil)
+	verdict := askGate(t, fx, gateRequest())
+	if verdict.Outcome != wire.GateAllow {
+		t.Fatalf("gate outcome = %q, want allowed", verdict.Outcome)
+	}
+
+	if len(fx.ledger.ends) != 1 {
+		t.Fatalf("ledger ends = %d, want 1: the gate's allowed row must be concluded", len(fx.ledger.ends))
+	}
+	end := fx.ledger.ends[0]
+	if end.Status != model.ToolCallStatusAdmitted {
+		t.Errorf("gate row concluded as %q, want admitted", end.Status)
+	}
+	if end.EndedAt.IsZero() {
+		t.Error("gate row's end has no timestamp")
+	}
+	if end.ID != "ledger-1" {
+		t.Errorf("concluded row id = %q, want the gate channel's own start row (ledger-1)", end.ID)
+	}
+	// 放行的裁决行没有错误：它不是一次失败的执行。
+	if end.ErrorMessage != "" {
+		t.Errorf("gate row carries error %q; an allow is not a failure", end.ErrorMessage)
+	}
+}
+
+// TestABrokerChannelRowIsStillConcludedByItsExecution: broker 通道的起始行
+// 保持 dispatched 直到执行收尾它。只裁决的那条通道才用 admitted。
+func TestABrokerChannelRowIsStillConcludedByItsExecution(t *testing.T) {
+	fx := newBrokerFixture(t, nil)
+	if verdict := askGate(t, fx, gateRequest()); verdict.Outcome != wire.GateAllow {
+		t.Fatalf("gate outcome = %q, want allowed", verdict.Outcome)
+	}
+	if !askTool(t, fx, toolRequest()).OK() {
+		t.Fatalf("broker error = %q, want a result", askTool(t, fx, toolRequest()).Error)
+	}
+
+	var statuses []string
+	for _, end := range fx.ledger.ends {
+		statuses = append(statuses, end.Status)
+	}
+	if len(statuses) != 2 {
+		t.Fatalf("concluded rows = %v, want exactly two (gate: admitted, broker: success)", statuses)
+	}
+	if statuses[0] != model.ToolCallStatusAdmitted || statuses[1] != model.ToolCallStatusSuccess {
+		t.Errorf("concluded statuses = %v, want [admitted success]", statuses)
+	}
+}
+
+// TestADeniedGateRowIsNeverAdmitted: 被拒的裁决行是 blocked，带拒绝理由。
+func TestADeniedGateRowIsNeverAdmitted(t *testing.T) {
+	fx := newBrokerFixture(t, nil)
+	request := gateRequest()
+	request.ToolName = "pig.not.declared"
+	verdict := askGate(t, fx, request)
+	if verdict.Outcome == wire.GateAllow {
+		t.Fatal("an undeclared tool was allowed")
+	}
+	for _, end := range fx.ledger.ends {
+		if end.Status == model.ToolCallStatusAdmitted {
+			t.Fatalf("a denied call's row was concluded as admitted: %+v", end)
+		}
+	}
+	if len(fx.ledger.starts) != 1 {
+		t.Fatalf("ledger starts = %d, want 1 (the denied row)", len(fx.ledger.starts))
+	}
+	if fx.ledger.starts[0].DenyReason != DenyReasonUndeclaredTool {
+		t.Errorf("deny reason = %q, want undeclared_tool", fx.ledger.starts[0].DenyReason)
 	}
 }
