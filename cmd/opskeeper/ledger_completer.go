@@ -27,12 +27,13 @@ import (
 //
 // Why the flag is read at boot: the queue is the feature. A boot with the
 // flag off must not grow a buffered writer it never drains, so — same
-// choice as the dump hook's transport — turning capture ON after a boot
-// with it off needs a restart, while turning it OFF takes effect on the
-// next call (the decorator still runs, the flag-on writer keeps queueing,
-// and the Capture site re-checks nothing because the writer was built
-// enabled; the restart asymmetry is the price of a default path that
-// never allocates).
+// choice as the dump hook's transport — the flag is read once, here, and
+// the Capture site never re-reads it: turning capture ON **or OFF** after
+// a boot takes effect only after a restart. (An earlier version of this
+// comment claimed OFF took effect on the next call; nothing re-checks the
+// setting per call, so that was wrong.) The price of a default path that
+// never allocates. The console switch says the same thing in its own
+// wording ("takes effect after a restart").
 // newLedgerCompleter 返回装饰过的 Completer，以及同一个账本写入器上的
 // 用量观测器（ai-observability B 组）。
 //

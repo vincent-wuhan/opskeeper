@@ -5,7 +5,8 @@
 
 ## 0. 前置确认（不是代码）
 
-- [ ] 0.1 确认生产环境 `ai_usage_ledger_enabled` 的实际状态。
+- [x] 0.1 确认生产环境 `ai_usage_ledger_enabled` 的实际状态。
+  **2026-12-24 实测（生产 8.130.126.29）**：`system_settings` 中 `category='agent'` 零行 → 开关**关闭**（默认 fail-safe）。**另发现生产镜像 `opskeeper:v2026.11.30-patrol-certonly-amd64`（构建于 11-30）早于账本代码**（账本核心 12-07、B 组 12-24 合入）：二进制里 grep 不到任何 `ai_usage_*` 符号，库里也没有 `ai_usage_records` 表——**开开关前必须先发一个含账本代码的新版本到生产**。控制台 Agent 设置页已补上该开关（与 `write_enabled` 并列；开启/关闭均需重启生效）。
   **打开时机已定（维护者，2026-12-16）：暂时不要打开**，等 B 组（chat 主路径进账本）合并后再开。理由：chat 的模型调用不经过账本装饰器，开关管不到它——现在打开只能记到 investigator / loop / flow 的用量，用户在对话里的调用一条都不会有；打开到 B 合并之间写入的行事后无法补全归属；且开关在启动时读取，每改一次都要重启服务。
   打开方式（控制台 Agent 设置页目前没有这个开关的入口，只有 `write_enabled`）：管理员调 `PUT /v1/system-settings/agent/ai_usage_ledger_enabled`，请求体 `{"value":"true"}`，然后重启服务。
   查看当前状态：`SELECT * FROM system_settings WHERE category='agent' AND key='ai_usage_ledger_enabled'`——没有行或值不是 `"true"` 即为关闭。
