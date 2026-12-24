@@ -1,6 +1,6 @@
 # Domain Glossary
 
-> **Last updated:** 2026-12-04
+> **Last updated:** 2026-12-24（新增 12 月引入的术语）
 > **Scope:** OpsKeeper 全系统的业务语言与代码词汇
 > **Mode:** full
 > **Status:** accepted knowledge unless flagged — see ../_discovery/assumptions-register.md
@@ -26,7 +26,11 @@
 | tunnel | edge/cross | 控制面↔节点面的 RPC 词汇（agent.prompt / agent.decide / agent.event 等），wire 契约不变式 | — | Edge |
 | policygate | edge | 节点侧策略闸门：白名单+审批+HITL；toolbroker 复检同一份白名单（双复检） | — | tunnel |
 | openspec | cross-cutting | 变更管理机制：changes/<name>/{proposal,design,tasks,specs} 四件套，完成勾 [x]，归档进 archive/<date>-<name> | — | — |
-| usage ledger（在途） | observability | ai-observability change 计划的计费账本（Completer 级、全调用方、成本真相）；与 session-audit 审计面互补 | ai_usage_records | SessionAudit |
+| usage ledger（用量账本） | observability | 已落地的 AI 用量真相源：每次 provider 尝试一行，含身份链、三级模型、token 五段、耗时分解、成本双值、source 五枚举；异步 best-effort 写入 | ai_usage_records | SessionAudit, ai_budgets |
+| 预算门（budget gate） | observability | `ai_budgets` 的 alert/block 双动作；超限 block 经 HITL 批准后 `usagebudget.Allow` 在工具调用前/续轮处拒绝调用；读库失败即拒 | usagebudget.Allow, agentkernel.Budget.Gate | usage ledger |
+| PiG 运行时适配（pig-runtime-adapter） | pigruntime | Manager 以子进程 RPC 驱动 PiG v0.4.0，工具调用经 gate+broker 两条通道受治理；事件流 append-only | AgentRuntimeAdapter | PiG, policygate |
+| 任务工作区（task workspace） | runtimemgmt | runtime-management-gap 的任务目录：五分区、有界扫描、凭据脱敏 | workspace, scan, sanitize | Edge |
+| Paperclip 只读镜像 | alert/paperclip | `/v1/paperclip/incidents[/{id}]` 只读聚合端点 + 决议门 A（强绑定审批哈希，fail-closed） | OPSKEEPER_PAPERCLIP_TOKEN, OPSKEEPER_WALKER_TOKEN | HITL |
 | SessionAudit（审计面） | aiops | 会话级逐轮转写+原始请求保真（chat_messages 六列、ai_call_dumps、trace API）——与计费账本数字同源、语义不同 | ai_call_dumps, trace | usage ledger |
 | DumpHook | pig | LLM wire payload 捕获钩子：挂在 provider HTTP transport RoundTrip（进 socket 字节），flag 门控、TTL 清理 | ai_call_dumps | SessionAudit |
 | agentteams / TeamHarness | plugins | Worker/Manager 与 OpsKeeper MCP 工具的集成插件族（opskeeper-teamharness、agentteams-plugin-installer） | — | — |
