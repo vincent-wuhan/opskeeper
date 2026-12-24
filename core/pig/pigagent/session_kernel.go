@@ -226,12 +226,13 @@ func (k *SessionKernel) Run(ctx context.Context, req ports.AgentRequest) (*TurnR
 	}
 
 	gate := &runState{
-		mapper: mapper,
-		sink:   sink,
-		deps:   deps,
-		host:   runHost{persist: k.opts.Persist, now: k.opts.Now},
-		req:    req,
-		model:  model.ID,
+		mapper:  mapper,
+		sink:    sink,
+		deps:    deps,
+		host:    runHost{persist: k.opts.Persist, now: k.opts.Now},
+		req:     req,
+		model:   model.ID,
+		turnCtx: ctx,
 	}
 
 	sess, err := k.opts.Runtime.Start(pigcoding.Start{

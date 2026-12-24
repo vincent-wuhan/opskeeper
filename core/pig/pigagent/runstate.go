@@ -73,6 +73,28 @@ type runState struct {
 	budgetExhausted bool
 	// stopped latches the terminal reason once one is chosen.
 	stopped string
+	// turnCtx is the ctx the turn was started with. It carries the ledger's
+	// identity chain (chatruntime stamps it before calling the kernel), which
+	// the usage observation reads downstream. Everything else here uses
+	// Background — the settlement points outlive the turn's cancellation —
+	// but the observation is ledger-bound, not turn-lifecycle-bound, and an
+	// unattributed row is the hole ai-usage-identity exists to close.
+	turnCtx context.Context
+
+	// callStart is when the model call that is currently in flight opened
+	// its stream, and firstContent when its first content event arrived.
+	// Both are guarded by mu: the stream function is entered on the model
+	// call's own goroutine while onEvent settles on another, so an
+	// unsynchronised write here is a data race the race detector will find
+	// in a turn that is otherwise correct.
+	//
+	// Model calls within a turn are serial — PiG opens the next stream only
+	// after the previous reply has settled — so one pair of timestamps is
+	// enough, and the reply consumes them (see foldUsage): a reply that
+	// arrives without a start reports an unobserved duration rather than
+	// borrowing the previous call's.
+	callStart    time.Time
+	firstContent time.Time
 	// seededPromptPending counts the seeded prompt messages still to be
 	// skipped by the persist hook. PiG emits message_end for every message
 	// it is handed, and message_end is what drives this host's persistence
@@ -109,6 +131,18 @@ func (r *runState) onEvent(ev agent.AgentEvent) {
 		// The turn counter advances here rather than at MessageStart so the
 		// console's iteration column matches completed model round trips.
 		r.mapper.TurnStarted()
+	case agent.MessageStartEvent:
+		// The reply's first content event, when the provider opened its
+		// answer. That is what ttft_ms is the distance to; the reply's own
+		// timestamp is when the whole answer settled.
+		//
+		// Only assistant messages count: MessageStart is also emitted for
+		// seeded history and for the operator's own prompt, and neither is
+		// a model call. The call start recorded by the stream function is
+		// the other half of the pair.
+		if e.Message.Assistant != nil {
+			r.firstContentAt(r.now())
+		}
 	case agent.MessageEndEvent:
 		r.foldUsage(e.Message)
 	case agent.ToolExecutionStartEvent:
@@ -207,6 +241,106 @@ func (r *runState) foldUsage(msg agent.AgentMessage) {
 	r.usage.Add(observed)
 	r.mapper.SetUsage(r.usage, r.model)
 	r.chargeBudget(observed)
+	r.observeUsage(asst, observed)
+}
+
+// callStarted records that a model call opened its stream. The reply that
+// follows measures its durations from here.
+func (r *runState) callStarted(now time.Time) {
+	r.mu.Lock()
+	r.callStart = now
+	r.firstContent = time.Time{}
+	r.mu.Unlock()
+}
+
+// observeUsage hands one settled model call's cost to the host.
+//
+// This is the only place chat's model spend reaches the usage ledger. The
+// chat kernel calls the provider directly and never passes through the
+// ledger decorator that sees investigator, loop and flow, so without this
+// the largest source of model spend in the deployment is the one the ledger
+// cannot see.
+//
+// The observation is the reply's own numbers, read off the reply rather than
+// inferred: the five token segments from its usage, the provider and both
+// model identities from its header, failure from its stop reason. Durations
+// come from the start the stream function recorded and the timestamps PiG
+// puts on its messages. A duration whose start was never seen is reported
+// as ports.Unobserved — never as zero, which is a real duration.
+//
+// The error is discarded, the same way chargeBudget's is: the provider has
+// already been paid, and refusing to answer because the accounting failed
+// would trade a real reply for a missing row. The kernel has no logger and
+// does not grow one for this; noticing a writer that refuses rows is the
+// host's job, at the writer — it counts what it dropped.
+func (r *runState) observeUsage(asst *agent.AssistantMessage, observed ports.TranscriptUsage) {
+	if r.deps.Observe == nil {
+		return
+	}
+
+	r.mu.Lock()
+	start, first := r.callStart, r.firstContent
+	// The reply consumes the call's timestamps: the next reply in this turn
+	// belongs to the next call, which has not started yet.
+	r.callStart, r.firstContent = time.Time{}, time.Time{}
+	r.mu.Unlock()
+
+	usage := ports.ModelCallUsage{
+		TranscriptUsage: observed,
+		ProviderID:      asst.Provider,
+		ModelRequested:  asst.ModelID,
+		ModelServed:     asst.ResponseModel,
+		TotalMs:         ports.Unobserved,
+		TTFTMs:          ports.Unobserved,
+	}
+	if usage.ModelServed == "" {
+		// A provider that does not name the model that answered was served
+		// the model that was asked for, as far as this deployment knows.
+		usage.ModelServed = asst.ModelID
+	}
+	if !start.IsZero() {
+		usage.TotalMs = time.UnixMilli(asst.Timestamp).Sub(start).Milliseconds()
+		if !first.IsZero() {
+			usage.TTFTMs = first.Sub(start).Milliseconds()
+		}
+	}
+	switch asst.StopReason {
+	case ai.StopReasonError, ai.StopReasonAborted:
+		usage.Failed = true
+		usage.ErrorMessage = asst.ErrorMessage
+	}
+
+	ctx := r.turnCtx
+	if ctx == nil {
+		// A harness or a driver that never set it: the observation still
+		// goes out (an unattributed row beats a missing row), but no turn
+		// built by chatruntime should ever take this branch.
+		ctx = context.Background()
+	}
+	if r.deps.ObserveTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.deps.ObserveTimeout)
+		defer cancel()
+	}
+	_ = r.deps.Observe.Observe(ctx, r.req.SessionID, usage)
+}
+
+// now is the turn's clock: the one the host configured, falling back to
+// the wall clock. The stream start and the first-content stamp are taken
+// through the same clock, so their difference is a duration and not the gap
+// between two clocks.
+func (r *runState) now() time.Time {
+	if r.host.now != nil {
+		return r.host.now()
+	}
+	return time.Now()
+}
+
+// firstContentAt records when the call's first content event arrived.
+func (r *runState) firstContentAt(now time.Time) {
+	r.mu.Lock()
+	r.firstContent = now
+	r.mu.Unlock()
 }
 
 // chargeBudget books one settled message against the spend ledger.
