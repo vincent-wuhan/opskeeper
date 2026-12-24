@@ -24,10 +24,14 @@
 
 design 先回答 proposal 里的三个问题，再拆任务。下列是已确定的：
 
-- [ ] B.1 design：定 chat 记账的范围（哪些调用算用户用量、哪些算平台开销）
-- [ ] B.2 design：定流式调用的用量结算点（与 kernel 现有的 `Spender` / `chargeBudget` 的关系）
-- [ ] B.3 design：定记账失败时 chat 的行为（账本写失败不得让对话失败）
-- [ ] B.4 实现并覆盖测试（任务在 design 定稿后补充）
+- [x] B.1 design：定 chat 记账的范围（哪些调用算用户用量、哪些算平台开销）
+       **定案（#189 / 2026-12-24）**：chat 的**每一次 kernel 模型调用**记一行——主对话与工具循环内的各轮，经 `pigagent` 的结算点（`foldUsage`）统一观测。非 kernel 的 chat 侧调用（investigator / loop / RCA / flow）本来就经账本装饰器，不在 B 的范围；经装饰器的 title 生成等辅助调用如果存在，走装饰器而非本端口。平台开销与用户用量的区分在本层**不做**（账本行的 `source=chat` + 身份链已经能按 `agent_role` / `user_id` 过滤）。
+- [x] B.2 design：定流式调用的用量结算点（与 kernel 现有的 `Spender` / `chargeBudget` 的关系）
+       **定案（#189 / 2026-12-24）**：结算点是 `runState.foldUsage`——PiG 的 `MessageEndEvent`（成功与失败消息都走它，流消费结束）之后立刻触发。与 `Spender` / `chargeBudget` **并列**，不替代：`chargeBudget` 仍按 `Billed()` 记预算计数器，`observeUsage` 额外组装一整行 `ModelCallUsage` 交给 `ports.UsageObserver`。耗时从 stream 函数进入时算起（`callStarted`），TTFT 取 `MessageStart`（只认助手消息）；`TotalMs`/`TTFTMs` 未测到记为 `ports.Unobserved = -1` 而不是 0。**必须等 `agent_settled` 之前**（PiG 在 error 后自动重试，提前终态会把成功执行记成失败——切片 A 已定）；本端口在 `MessageEnd` 就不发终态，只记一行用量。
+- [x] B.3 design：定记账失败时 chat 的行为（账本写失败不得让对话失败）
+       **定案（#189 / 2026-12-24）**：`observeUsage` **丢弃** `Observe` 的错误（`_ =`，与 `chargeBudget` 同一立场）——provider 已经付过钱，为一个缺失的行牺牲一条真实回答不划算。观测器可选（`Deps.Observe == nil` 时不观测，行为与之前一致）；观测不改变 turn 的用量、不发错误帧（`TestAnObserverErrorDoesNotFailTheTurn` 钉住）。`usagewriter.Writer` 自己数 dropped 行（`Dropped()`），不靠 kernel 记日志。
+- [x] B.4 实现并覆盖测试（任务在 design 定稿后补充）
+       **实现（#189）**：`ports.ModelCallUsage` / `ports.UsageObserver`（`core/ports`）；kernel 侧 `runState.foldUsage` 上报、`streamFnWith` 记调用开始时刻、`turnCtx` 承载身份链；装配根 `usage_observer_adapter.go` 接到与装饰器同一个 `usagewriter.Writer`（开关关闭时两者都不接线）。测试：`pigagent` 13 条（每次调用一条观测且是本次自己的用量、provider 与两个模型身份、缓存分项、耗时/首字节、未测到报 `Unobserved`、失败调用也上报、观测失败不影响 turn、观测到达 turn 的 ctx 等）；`cmd/opskeeper` 6 条适配器测试（row 字段、身份来自 ctx、untributed、错误分类、未测到写 NULL、无 writer 返回 nil）+ 变异验证。
 
 ## C. 挂载预算拦截
 
