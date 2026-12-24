@@ -264,7 +264,14 @@
        **redaction/secret non-disclosure 的半程**：`runtime-management-gap` 4.5 的 sanitizer 已交付（#185）但
        **未接进本路径**——终态 `Sanitized` 恒为 true（切片 A 事实）是驱动层声明；把 sanitize 真正跑在
        Terminal 的消息内容上归 D 组（它与 rmg 的「sanitizer 接进 worker」是同一条线）。
-- [ ] 7.5 Record Phase 2 promotion evidence and define Phase 3 executable-extension acceptance criteria.
+- [x] 7.5 Record Phase 2 promotion evidence and define Phase 3 executable-extension acceptance criteria.
+       交付（design.md 的「Phase 2 promotion evidence」段，2026-12-24）：
+       - 七项晋级门逐条证据表（launch/heartbeat/event normalization/cancellation/
+         isolation/audit completeness/E2E read-only）
+       - **结论**：六项齐，第七项 fake 半程齐、真 key 半程是外部前提——Phase 2 记为
+         「待真 key 验收」而非「已晋级」（不拔高，也不把已验的六项说成没做）
+       - 真 key 验收步骤写进段内（7.2 的 runbook 半程）
+       - Phase 3 晋级门落成本仓可核的五条具体标准 + Phase 3 开头要先解的三条事实
 
 ## 8. Documentation and OPC Handoff
 
