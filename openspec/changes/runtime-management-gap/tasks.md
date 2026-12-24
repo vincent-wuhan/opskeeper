@@ -49,7 +49,7 @@
 - [ ] 4.3 Broker or narrowly scope cloud, database, plugin API, and SSH credentials instead of exporting broad long-lived environment secrets where feasible.
 - [ ] 4.4 Audit credential issuance, use, renewal, denial, revocation, and destruction.
 - [x] 4.5 Add centralized output/error sanitization for task results, logs, evidence, telemetry, and UI.
-       交付（#185）：`core/base/pkg/sanitize`——按形状抹凭据，模式与开源审计逐字一致。此前 `SanitizerStatus` 闸门是实的但门后没有东西（生产代码 7 处全填 Skipped）。**尚未接进 worker**：生产调用方是后续条目，接上之后 `Applied` 才会第一次在生产路径上出现。
+       交付（#185）：`core/base/pkg/sanitize`——按形状抹凭据，模式与开源审计逐字一致。此前 `SanitizerStatus` 闸门是实的但门后没有东西（生产代码 7 处全填 Skipped）。**首个生产调用方已接（2026-12-24，pig-runtime D 组收尾）**：PiG 终态的 FailureReason 过 `sanitize.Text`，scrub 计数进 SanitizerNotes——`Applied` 第一次在生产路径上成为事实陈述（驱动声明之外，本层有流水线证据）。chat worker 侧的接线仍待后续。
 - [ ] 4.6 Add token expiry, revocation, cross-task denial, audit, and redaction tests.
 
 ## 5. Plugin and Worker Rollout
