@@ -42,21 +42,44 @@
 
 ### 切片 B — 把 `opskeeper-gate` 接到 Manager 的网关上
 
-- [ ] B.1 Manager 侧起裁决服务，监听 unix socket，收 `wire.GateRequest`、回 `wire.GateVerdict`；把 PiG 子进程的 `OPSKEEPER_GATE_SOCKET` 指向它。（实现取「Manager 复用 policygate」还是「新写适配器接 `ToolGateway`」两个方案之一，见下「待定」。）
-- [ ] B.2 裁决服务内调用 `ToolGateway.Admit`：把 `GateRequest` 投影成 `ToolCallRequest`（身份来自 Manager 自己的记录——任务 Launch 时钉死的 `RuntimeSemantics`，不信任进程自报）。
-- [ ] B.3 拒绝留痕：`Admit` 已经写 denied 调用行与审计行；确认 socket 断开、超时、裁决服务未起三种情况在 PiG 侧都表现为拒绝（扩展已是失败闭合，Manager 侧补测试）。
-- [ ] B.4 `ToolDispatcher` 的生产实现（原切片 C，并入此处）：放行后由谁执行工具。**需要先定「钉死的工具实现」是哪些、从哪取**——见「待定」。
+- [x] B.1 Manager 侧起裁决服务，监听 unix socket，收 `wire.GateRequest`、回 `wire.GateVerdict`；把 PiG 子进程的 `OPSKEEPER_GATE_SOCKET` 指向它。（实现取「Manager 复用 policygate」还是「新写适配器接 `ToolGateway`」两个方案之一，见下「待定」。）
+- [x] B.2 裁决服务内调用 `ToolGateway.Admit`：把 `GateRequest` 投影成 `ToolCallRequest`（身份来自 Manager 自己的记录——任务 Launch 时钉死的 `RuntimeSemantics`，不信任进程自报）。
+- [x] B.3 拒绝留痕：`Admit` 已经写 denied 调用行与审计行；确认 socket 断开、超时、裁决服务未起三种情况在 PiG 侧都表现为拒绝（扩展已是失败闭合，Manager 侧补测试）。
+- [x] B.4 `ToolDispatcher` 的生产实现（原切片 C，并入此处）：放行后由谁执行工具。**需要先定「钉死的工具实现」是哪些、从哪取**——见「待定」。
 
 完成标准：一个 PiG 子进程发起的只读工具调用，经 socket → 网关七道闸 → 执行 → 结果回到 PiG；一个被策略拒绝的调用在台账里有 denied 行且 PiG 侧执行次数为零。
 
+**交付（#187，2026-12-23，B.1–B.4 全部）**：
+- **两条通道**照节点面（edge）的架构，不发明新形状：gate 只答「能不能跑」（`wire.GateRequest` → `Admit` → `wire.GateVerdict`），broker 管执行与结果（`wire.ToolRequest` → `Execute` → `wire.ToolReply`）。**共享协议 `core/wire` 未改**——半成品曾把结果塞进 `GateVerdict`，但 `opskeeper-gate` 的 `onToolCall` 交不回模型；`opskeeper-gate` 扩展也未改。
+- **`TaskScope`**：Launch 时从 `LaunchRequest.Semantics` 钉住的治理事实；`TaskChannels` 一个 0700 私有目录两条 0600 socket，进程结束一并删。OQ-3 落实：`GateRequest`/`ToolRequest` 的 `SessionID` 不参与裁决，伪造的键连裁决的输入都进不去（有测试）。
+- **一次调用被裁决两次**（gate + broker 各调一次网关、各落一行）：有意——gate 在 agent 进程内的扩展里，替换它就能让「能不能跑」沉默；broker 是宿主代码只按名字可达。gate 通道放行的行收尾为 `admitted`（#187 后续提交；不在 dispatched 上悬着）。
+- **B.4**：`HostStatusDispatcher`（`opskeeper.host.status`，只读、只查 `GetRuntime`）+ 新模块 `core/pig/extensions/opskeeper-host-tools`（注册 `pig.host.status`，Execute 经 broker socket 拿结果）+ 装配根 `OPSKEEPER_PIG_GATE_EXTENSION`/`OPSKEEPER_PIG_HOST_TOOLS_EXTENSION`（缺一即启动失败）+ 目录工件（`HashArtifact` 支持目录，内容寻址）。
+- **真 PiG 集成测试**（`//go:build integration`）通过：真 PiG 加载两个 Go 扩展、gate 真连 Manager 的 socket 拒掉一条 `bash` 调用。未验证：真 PiG 下 `pig.host.status` 结果回到模型（需真 API key；由 fake-PiG E2E 覆盖）。
+
 ### 切片 C — 4.x 及之后的任务重排（本切片不含新实现）
 
-- [ ] C.1 A、B 完成后，按 design.md 的 Phase 晋级门重排 4.x–8.x：Phase 2 的达成证据改为「A.6 + B 的完成标准」，再排 Phase 3。
+- [x] C.1 A、B 完成后，按 design.md 的 Phase 晋级门重排 4.x–8.x：Phase 2 的达成证据改为「A.6 + B 的完成标准」，再排 Phase 3。
 
-### 待定（需要维护者决定，决定后回填到 B.1 / B.4）
+**重排（2026-12-24）**——Phase 2 晋级门逐条对照后，把 4.x–8.x 分成三档：
 
-- **裁决实现二选一**：(a) Manager 直接复用 `core/edge/policygate`——但 manager 的 go.mod 明文规定「不链接 core/edge，非测试文件 import 它是边界违规」；(b) 新写一个薄适配器把 `GateRequest` 接到 Manager 已有的 `ToolGateway`。两者裁决的输入不同（见 design.md 的对比记录）。
-- **钉死的工具实现**：放行后执行工具的那一层是哪些、从哪取。
+*已由 A+B 兑现（勾选理由写在各条下方）*：
+- 7.1 的「adapter lifecycle / capability admission / policy enforcement」：A 的翻译层与 fake 夹具、B 的失败闭合矩阵与两条通道测试（unit+integration 均在 CI）。
+- 7.3 的「cancellation / restart / no-replay」：A 的 abort→宽限期→兜底终态、turn_end pending 的重试时序、退出兜底；B 的 socket 清理幂等。
+- 7.4 的「cross-tenant / sandbox constraint」：B 的 OQ-3 伪造身份测试、0700/0600 socket 权限测试、只读硬闸在两条通道都拦（`TestBrokerChannelIsAlsoBoundedByTheReadOnlyHardGate`）。
+
+*并入 D 组（Phase 2 收尾，C.1 之后做）*：
+- 7.2 E2E investigator 式事件：真 key 是外部前提，先落「fake E2E 已有 + 真 key 一条手动 runbook 步骤」；缺的另一半是 6.2 的事件流（append-only 事件表）——见 runtime-management-gap 的决定 3（事件流用主库、照 `loop_event_log` 形状）。
+- 7.5 Phase 2 证据记录 + Phase 3 验收标准：在 D 组收尾时写进 design.md 的 roadmap 一节。
+
+*Phase 3+（保持未勾，顺序在后）*：
+- 4.x 全部（生态清单与资源导入）、6.1/6.3（清单与诊断面）、5.2/5.3（共享发布模型迁移缝、Manager 失联语义）、8.x（文档与交接）。其中 5.1/6.2 与 runtime-management-gap 的对应任务**同一条缝**——5.1 已由 A+B 的接缝事实部分兑现（适配契约没 fork schema），真正剩下的是「与 runtimemgmt 的事件/工作区模型对齐」，归 D 组与 rmg 联动。
+
+判定依据：Phase 2 晋级门写的是 launch/heartbeat/event normalization/cancellation/isolation/audit completeness/E2E read-only——前五项 A 已交付（#183），audit completeness 的调用侧 B 已交付（#187，含 `admitted` 状态），事件流侧是 6.2 的活；E2E 的 fake 半程有、真 key 半程是外部前提。**Phase 2 不因本切片宣告完成**——完成宣告留给 7.5，证据齐了才写。
+
+### 待定（已全部定案，2026-12-22/23 维护者裁决 + #187 落地）
+
+- ~~**裁决实现二选一**~~ → **(b) 薄适配器接 `ToolGateway`**：不复用 `core/edge/policygate`（manager 不链接 edge 是模块边界；且 policygate 不知道「这次调用属于哪个任务、钉死了哪个事件和哪些资源」）。是边界违规」；(b) 新写一个薄适配器把 `GateRequest` 接到 Manager 已有的 `ToolGateway`。两者裁决的输入不同（见 design.md 的对比记录）。
+- ~~**钉死的工具实现**~~ → **Manager 进程内的只读工具**（OQ-2 定案）：首切片钉死 `opskeeper.host.status`（`HostStatusDispatcher`，只查 `GetRuntime`）。不放 edge 侧的 23 个主机工具——那需要 agent 进程回到节点面，是「Manager 托管 PiG」之外的形态。将来扩工具 = 在 `pigFirstSliceManifest` 的清单里加一行 + Manager 侧加一个 Dispatcher 实现，同一对 socket 复用。
 
 
 ## 1. Architecture and Contracts
@@ -217,10 +240,24 @@
 
 ## 7. Verification and Promotion Gates
 
-- [ ] 7.1 Add unit and integration tests for adapter lifecycle, capability admission, policy enforcement, and event completeness.
+- [x] 7.1 Add unit and integration tests for adapter lifecycle, capability admission, policy enforcement, and event completeness.
+       生命周期/准入/策略：A 的翻译层表驱动 + fake 夹具回放（#183）；B 的失败闭合矩阵 + 两条通道单测（#187）；
+       真 PiG 集成测试（`//go:build integration`：加载扩展、拒 bash 调用）。**event completeness 的「事件流」半**
+       归 6.2（append-only 事件表，与 runtime-management-gap 决定 3 同缝）；调用台账完整性已由 B 覆盖。
 - [ ] 7.2 Add E2E validation for one investigator-style incident using only read-only PiG tools.
-- [ ] 7.3 Add process isolation, timeout, heartbeat loss, crash, cancellation, restart, and no-replay tests.
-- [ ] 7.4 Add redaction, secret non-disclosure, audit bypass, cross-tenant, and sandbox constraint tests.
+- [x] 7.3 Add process isolation, timeout, heartbeat loss, crash, cancellation, restart, and no-replay tests.
+       cancellation：abort→宽限期→兜底终态（A，#183）；no-retry/replay：turn_end pending 只在 agent_settled 发
+       （A 的重试时序测试——PiG error 后自动重试不产生假终态）；heartbeat loss：心跳窗口与离线推导（A）；
+       isolation：沙箱四禁复检 + 0700/0600 socket 权限（B，#187）；restart：socket 清理幂等（B）。
+       crash 的进程级重启由 PiG supervisor 覆盖（节点面），Manager 侧是「进程消失→兜底终态」——A 的退出兜底测试。
+- [x] 7.4 Add redaction, secret non-disclosure, audit bypass, cross-tenant, and sandbox constraint tests.
+       cross-tenant：OQ-3 伪造 SessionID/TaskID 换不到身份（B，#187，三条测试）；sandbox constraint：只读硬闸在
+       gate 与 broker 两条通道都拦（`TestBrokerChannelIsAlsoBoundedByTheReadOnlyHardGate`）+ 参数只落哈希；
+       audit bypass：替换 gate 扩展也绕不过 broker 的二次裁决（B 的两次裁决测试）+ 首行写不进就不分发
+       （失败闭合，含 store 修复 #187 修复后真库可写）。
+       **redaction/secret non-disclosure 的半程**：`runtime-management-gap` 4.5 的 sanitizer 已交付（#185）但
+       **未接进本路径**——终态 `Sanitized` 恒为 true（切片 A 事实）是驱动层声明；把 sanitize 真正跑在
+       Terminal 的消息内容上归 D 组（它与 rmg 的「sanitizer 接进 worker」是同一条线）。
 - [ ] 7.5 Record Phase 2 promotion evidence and define Phase 3 executable-extension acceptance criteria.
 
 ## 8. Documentation and OPC Handoff
