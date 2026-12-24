@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.76 — 2026-12-04
+
+- Adds four `eval.*` MCP tools (`eval.list_scenarios` / `eval.run` /
+  `eval.get_status` / `eval.get_report`) so external AI clients can drive the
+  teamharness eval scenarios over stdio MCP, with fake/real backend modes and
+  a lazy SIGTERM-safe flush that persists interrupted runs to disk.
+- Completes the version sync that 1.0.76's plugin.yaml bump left implicit:
+  dashboard manifest/package (entry `dist/main-1.0.76.js`) and the qwenpaw
+  adapter (`plugin.json` + `plugin.py`) now declare 1.0.76 too, as the
+  release-version gate expects.
+
 ## 1.0.75 — 2026-10-07
 
 - Bump the TeamHarness plugin version to 1.0.75 across `plugin.yaml`, the

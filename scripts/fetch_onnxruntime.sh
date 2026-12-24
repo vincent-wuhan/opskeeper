@@ -10,21 +10,25 @@ case "${requested_arch}" in
     target_arch=amd64
     package_arch=x64
     runtime_arch=x64
-    # 3c47adf4: amd64 repackage built from the official libonnxruntime.so.1.20.1
-    # extracted from the running production image (opskeeper:v2026.11.1, which
-    # installed it from the upstream tgz). The upstream GitHub release asset
-    # has been unreachable from every network this build runs behind since
-    # 2026-11-29 (microsoft/onnxruntime resolves but every release asset 404s,
-    # while this repository and the arm64 asset both stay reachable), so the
-    # checksum now pins the bytes actually shipped rather than bytes nobody
-    # can fetch. The arm64 pin still matches upstream as fetched.
-    expected_sha256=3c47adf4de82f98cf2f02b46b7f5e9eab19566904097afc18756ba41c3c80f4b
+    # 67db4dc1: the upstream v1.20.1 release asset as served by
+    # github.com/microsoft/onnxruntime today (6,191,581 B). Between 2026-11-29
+    # and 2026-12-24 that asset returned 404 from every build network, so the
+    # pin was temporarily moved to a repackaged copy of the same
+    # libonnxruntime.so.1.20.1 (sha256 a5faaf78…, extracted from the production
+    # image). The upstream asset is reachable again and carries the identical
+    # .so, so the pin is back on upstream bytes. Both architectures are now
+    # verified against the release assets' current size/updated_at from the
+    # GitHub API (arm64: 5,366,376 B).
+    expected_sha256=67db4dc1561f1e3fd42e619575c82c601ef89849afc7ea85a003abbac1a1a105
     ;;
   arm64|aarch64)
     target_arch=arm64
     package_arch=aarch64
     runtime_arch=aarch64
-    expected_sha256=25dfef4ee35d869a11838ddee5d8d1e5f50155725347e5fbae60608f81ff6112
+    # ae4fedbd: the upstream v1.20.1 release asset as served today
+    # (5,366,376 B); same libonnxruntime.so.1.20.1 sha256 f8407a59… as the copy
+    # the old pin (25dfef4e, 5,232,834 B) unpacked to.
+    expected_sha256=ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a
     ;;
   *)
     echo "unsupported target architecture: ${requested_arch}" >&2

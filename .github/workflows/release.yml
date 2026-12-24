@@ -240,3 +240,60 @@ jobs:
             --title "Opskeeper ${tag}" \
             --generate-notes \
             --notes "$release_notes"
+
+  # Push-style production deploy: once the release job has published a stable
+  # tag's GitHub Release (assets uploaded), stream deploy_prod_release.sh to
+  # the Aliyun production host over SSH. It pulls the amd64 tarball from the
+  # release, verifies its sha256, docker-loads the manager and web images,
+  # repoints /opt/opskeeper/docker-compose.json, recreates the two containers
+  # and gates on health (auto-restoring the compose backup on failure).
+  #
+  # Secrets live in the opskeeper-production environment, whose deployment
+  # policy only admits v* tags: PROD_SSH_KEY (a dedicated deploy key added to
+  # production root's authorized_keys with `restrict`), PROD_SSH_KNOWN_HOSTS,
+  # and the variables PROD_HOST / PROD_USER.
+  deploy:
+    name: Deploy to production
+    runs-on: ubuntu-24.04
+    needs: release
+    if: ${{ !contains(github.ref_name, '-rc') }}
+    environment:
+      name: opskeeper-production
+      url: https://opskeeper.yueming.xin
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout deploy script
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$PROD_SSH_KEY" || { echo "PROD_SSH_KEY secret is not set" >&2; exit 1; }
+          test -n "$PROD_SSH_KNOWN_HOSTS" || { echo "PROD_SSH_KNOWN_HOSTS secret is not set" >&2; exit 1; }
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$PROD_SSH_KEY" > "$HOME/.ssh/prod_deploy"
+          chmod 600 "$HOME/.ssh/prod_deploy"
+          printf '%s\n' "$PROD_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Deploy ${{ github.ref_name }} to Aliyun production
+        shell: bash
+        env:
+          PROD_HOST: ${{ vars.PROD_HOST }}
+          PROD_USER: ${{ vars.PROD_USER }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a stable release tag: $RELEASE_TAG" >&2; exit 2; }
+          test -n "$PROD_HOST" || { echo "PROD_HOST variable is not set" >&2; exit 1; }
+          test -n "$PROD_USER" || { echo "PROD_USER variable is not set" >&2; exit 1; }
+          ssh -i "$HOME/.ssh/prod_deploy" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ConnectTimeout=20 \
+            "$PROD_USER@$PROD_HOST" "bash -s -- $RELEASE_TAG" \
+            < scripts/deploy_prod_release.sh
