@@ -128,7 +128,9 @@ func TestEveryMigratorIsCalledOnEveryBoot(t *testing.T) {
 	// §2.2+§2.3， ADR D-1——MigrateTaskTables 单独成 migrator）。
 	// 26 → 27: runtimemgmt_pig_tool_calls（pig-runtime-adapter 3.3——
 	// PiG 治理工具网关裁决证据行，MigrateToolCallTable 单独成 migrator）。
-	const want = 27
+	// 27 → 28: runtimemgmt_pig_events（pig-runtime-adapter 6.2——
+	// PiG 运行时事件流，append-only，MigrateRuntimeEventTable 单独成 migrator）。
+	const want = 28
 	if got := len(managerMigrators()); got != want {
 		t.Errorf("managerMigrators has %d entries, this test expects %d; "+
 			"a new data package is either not migrated or not covered", got, want)
