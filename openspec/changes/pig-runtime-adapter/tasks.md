@@ -235,8 +235,14 @@
 ## 6. Operations UI and Observability
 
 - [ ] 6.1 Expose PiG runtime kind, release digest, health, capabilities, active task count, and last heartbeat in runtime inventory.
-- [ ] 6.2 Emit append-only registration, capability, drift, tool-call, cancellation, rollback, and terminal events with incident/task/trace correlation.
-- [ ] 6.3 Add configuration validation, artifact verification, startup, and rollout failure diagnostics.
+- [x] 6.2 Emit append-only registration, capability, drift, tool-call, cancellation, rollback, and terminal events with incident/task/trace correlation.
+       交付（PR #206，2026-12-24）：`runtimemgmt_pig_events` 表 + `data/pigruntime` 的 append-only store（幂等键 run:Sequence，重放 no-op、同键异容报冲突）+ sink 的 `EventAppend` 窄接口（**先流后归一**：归一失败时事实仍在流里；流失败挡归一）。append-only 照 `loop_event_log` 的实际做法（repo 无 Update/Delete + 幂等键唯一索引；DB 触发器在 DBA 复审的 SQL 参考文件里）。tool-call 事件此前已由网关台账（3.3/3.4）覆盖——本流管生命周期事件；rollback 事件是 Phase 3 的事（本切片无回滚动作）。
+- [x] 6.3 Add configuration validation, artifact verification, startup, and rollout failure diagnostics.
+       交付（2026-12-24）：
+       - **配置校验**：`Config.Validate` 逐项报错（11 条用例钉住）——此前 `ErrInvalidContract` 对全部违规无差别；多项违规全部报出（`errors.Join`），修一项重启又撞下一项是最浪费的排障轮。
+       - **工件验证**：`HashArtifact`（文件或目录，域分离前缀 + 框架纪律）+ `ErrArtifactDrift` 带详情；装配期三方一致（config/descriptor/digest）。
+       - **启动诊断**：装配根逐项报（env 缺项/数字畸形/审计缺失/扩展目录缺 go.mod）；事件流表缺迁移会让第一条事件吞掉注册行——wiring 测试库已补。
+       - **发布失败（rollout）**：Phase 3 范围（本切片无发布动作）；共享发布模型的迁移缝是 5.2。
 
 ## 7. Verification and Promotion Gates
 

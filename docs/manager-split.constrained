@@ -35,7 +35,10 @@
 #
 #   候选                              组内 import   跨组 import   切断的硬约束
 #   docs/manager-split.proposed 53 6 0 / 0
-#   docs/manager-split.constrained 61 4 0 / 0
+#   docs/manager-split.constrained 62 4 0 / 0
+#
+# pig-runtime-adapter 6.2 事件流（PR 待开）：组内 61 → 62。事件行 model/runtimemgmt +
+# data/pigruntime 的 import 都在 pigruntime 域内（constrained 同组）；跨组与硬约束不变。
 #
 # pig-runtime-adapter 切片 B（#187）：组内 60 → 61。host_status 工具读 runtime 记录，
 # 在 pigruntime → runtimemgmt 这条既有边上多了一条 import；两者在 constrained 里同组。

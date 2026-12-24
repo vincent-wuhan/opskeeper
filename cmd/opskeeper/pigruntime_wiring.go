@@ -205,6 +205,11 @@ func buildPigRuntime(db *gorm.DB, auditSink audit.Sink, env func(string) string)
 		_ = driver.Close()
 		return nil, fmt.Errorf("pig lifecycle sink: %w", err)
 	}
+	// 事件流（6.2）：每条归一事件先落 runtimemgmt_pig_events 再写派生行。
+	// run 是 Launch 的执行标识（驱动重启后 Sequence 从头计，run 区分两次
+	// 执行的同序号事件）——取自 Launch 的任务身份，装配处能拿到的是
+	// descriptor + task 上下文，此处用 runtimeID+任务侧的消费端补齐。
+	sink = sink.WithEventStream(&pigRuntimeEventAppend{db: db}, descriptor.RuntimeID)
 	return &PigRuntimeAssembly{Driver: driver, Sink: sink, Gate: gate, LaunchArguments: config.LaunchArguments}, nil
 }
 
@@ -345,6 +350,18 @@ func (a *PigRuntimeAssembly) ConsumePigEvents(
 			}
 		}
 	}
+}
+
+// pigRuntimeEventAppend 把 gorm.DB 适配成 pigruntime.EventAppend（6.2）。
+// 一行一个 thin 包装：AppendEvent 的幂等/冲突语义都在
+// pigruntimedata.RuntimeEventStore 里，这里只把 store 挂成 sink 可见的
+// 窄接口——biz 侧不 import data（域规则），适配在装配根。
+type pigRuntimeEventAppend struct {
+	db *gorm.DB
+}
+
+func (a *pigRuntimeEventAppend) AppendEvent(event pigruntime.LifecycleEvent, run string) (int64, error) {
+	return pigruntimedata.NewRuntimeEventStore(a.db).Append(context.Background(), event, run)
 }
 
 // pigRuntimeStoreAdapter 把 gorm.DB 适配成 pigruntime.RuntimeMgmtStore。

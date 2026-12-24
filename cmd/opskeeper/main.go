@@ -313,6 +313,9 @@ func managerMigrators() []dbx.Migrator {
 		// PiG 治理工具调用表（pig-runtime-adapter 3.3）：
 		// runtimemgmt_pig_tool_calls，网关裁决证据行，纯增量。
 		pigruntimedata.MigrateToolCallTable,
+		// PiG 运行时事件流（pig-runtime-adapter 6.2）：
+		// runtimemgmt_pig_events，append-only，一行一条归一事件，纯增量。
+		pigruntimedata.MigrateRuntimeEventTable,
 	}
 }
 

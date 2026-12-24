@@ -393,3 +393,76 @@ func TestLifecycleSinkSurfacesStoreFailure(t *testing.T) {
 		t.Fatalf("store failure error = %v, want propagated db error", err)
 	}
 }
+
+// ---- 事件流（6.2）：sink 先流后归一 ----
+
+// streamRecorder 是 EventAppend 的内存 fake：记录追加，可注入错误。
+type streamRecorder struct {
+	appended []LifecycleEvent
+	runs     []string
+	err      error
+}
+
+func (r *streamRecorder) AppendEvent(event LifecycleEvent, run string) (int64, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	r.appended = append(r.appended, event)
+	r.runs = append(r.runs, run)
+	return int64(len(r.appended)), nil
+}
+
+// 每条事件先落流：progress 事件（归一层不写任何派生行）也在流里。
+func TestApplyEventStreamsEveryEventIncludingProgress(t *testing.T) {
+	stream := &streamRecorder{}
+	sink, _ := sinkFixture(t)
+	sink = sink.WithEventStream(stream, "run-1")
+
+	at := time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)
+	done := baseEvent(LifecycleEventCompleted)
+	done.Sequence = 4
+	done.Terminal = &TerminalResult{State: TerminalSucceeded, Sanitized: true, CompletedAt: at}
+	events := []LifecycleEvent{
+		baseEvent(LifecycleEventRegistered),
+		baseEvent(LifecycleEventHeartbeat),
+		baseEvent(LifecycleEventProgress),
+		done,
+	}
+	for i := range events {
+		events[i].Sequence = int64(i + 1)
+		events[i].OccurredAt = at.Add(time.Duration(i) * time.Minute)
+	}
+	for _, e := range events {
+		if _, err := sink.ApplyEvent(e); err != nil {
+			t.Fatalf("ApplyEvent(%s): %v", e.Type, err)
+		}
+	}
+	if len(stream.appended) != len(events) {
+		t.Fatalf("streamed = %d, want %d — progress 事件此前无处落地，流里必须有它", len(stream.appended), len(events))
+	}
+	for _, r := range stream.runs {
+		if r != "run-1" {
+			t.Fatalf("run = %q, want run-1 — 幂等键的另一半", r)
+		}
+	}
+}
+
+// 流的追加失败挡住归一：调用方拿到错误（观察循环记日志），派生行不写
+// ——静默吞掉会让流缺一条而没有人知道。
+func TestStreamAppendFailureStopsTheWrite(t *testing.T) {
+	stream := &streamRecorder{err: errors.New("stream down")}
+	sink, _ := sinkFixture(t)
+	sink = sink.WithEventStream(stream, "run-1")
+
+	if _, err := sink.ApplyEvent(baseEvent(LifecycleEventRegistered)); err == nil {
+		t.Fatal("the stream append error was swallowed")
+	}
+}
+
+// 未接线（nil）时行为与 6.2 之前完全一致——既有构造点不需要改。
+func TestWithoutEventStreamTheSinkBehavesAsBefore(t *testing.T) {
+	sink, _ := sinkFixture(t)
+	if w, err := sink.ApplyEvent(baseEvent(LifecycleEventRegistered)); err != nil || !w.RuntimeTouched {
+		t.Fatalf("ApplyEvent without stream = (%+v, %v), want the pre-6.2 behaviour", w, err)
+	}
+}
