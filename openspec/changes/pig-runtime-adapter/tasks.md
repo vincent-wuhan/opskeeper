@@ -38,7 +38,7 @@
 
 - **能力观察恒为空**：PiG 不发能力观察事件，`applyCapabilityDrift` 只在 `len(observed)>0` 时运行，所以 `CapabilitiesJSON` 现在恒为空——暴露集不再能从进程观察推导，只能来自 Manager 自己的清单与角色准入表。
 - **`Terminal.OutputRef` 恒为空**：PiG 的 RPC 协议没有「工件引用」这个概念，驱动不编造。终态的产出在 PiG 的消息里，不在一个可引用的文件里。
-- **终态的 `Sanitized` 恒为 true**：子进程不能决定脱敏裁决；进程内的「跳过」分支再也无法经真进程驱动到达（原 `TestPigLifecycleSinkWritesSkippedTerminal` 改名为 `…DriverTerminalIsAlwaysSanitized`，skipped 分支的覆盖留在 `lifecycle_sink_test.go`）。
+- ~~**终态的 `Sanitized` 恒为 true**~~（已被 D 组收尾改写，2026-12-24）：驱动侧声明恒 true 不变，但 `applyTerminal` 现在**真的跑** `sanitize.Text`——FailureReason（进 TaskResult 的唯一自由文本）过流水线，scrub 计数写进 SanitizerNotes。「applied」从此是事实陈述而不是转发驱动的自评。
 
 ### 切片 B — 把 `opskeeper-gate` 接到 Manager 的网关上
 

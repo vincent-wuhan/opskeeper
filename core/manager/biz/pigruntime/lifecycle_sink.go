@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/sanitize"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
 
@@ -401,9 +402,24 @@ func (s *LifecycleSink) applyTerminal(event LifecycleEvent) (SinkWrite, error) {
 	if event.Terminal == nil {
 		return SinkWrite{}, ErrTerminalRequired
 	}
+	// 内容脱敏（D 组收尾）：FailureReason 是进 TaskResult 的唯一自由
+	// 文本（OutputRef 恒空见切片 A 注记；SanitizerNotes 由本层生成），
+	// 它在本层过 sanitize.Text——不是采信驱动的 Sanitized 声明。驱动
+	// 的声明仍走 sanitizerDecision（三态映射的契约闸门），但内容的
+	// 干净与否从此有本层的证据：scrubbed 计数写进 notes，审计可查。
+	reason, scrubbed := sanitize.Text(event.Terminal.FailureReason)
 	status, notes, err := sanitizerDecision(*event.Terminal)
 	if err != nil {
 		return SinkWrite{}, fmt.Errorf("%w: %v", ErrTerminalRejected, err)
+	}
+	if status == model.SanitizerStatusApplied {
+		// 声明 applied 的行，notes 记本层流水线跑了多少——「applied」
+		// 从此是事实陈述而不是转发驱动的自评。
+		if notes == "" {
+			notes = fmt.Sprintf("failure reason scrubbed: %d credential shape(s) removed", scrubbed)
+		} else {
+			notes = fmt.Sprintf("%s; failure reason scrubbed: %d credential shape(s) removed", notes, scrubbed)
+		}
 	}
 	result := model.TaskResult{
 		TaskID:          event.TaskID,
@@ -411,7 +427,7 @@ func (s *LifecycleSink) applyTerminal(event LifecycleEvent) (SinkWrite, error) {
 		TenantID:        event.TenantID,
 		Status:          terminalStateOf(event.Terminal.State),
 		EndedAt:         event.Terminal.CompletedAt.UTC(),
-		ErrorMessage:    event.Terminal.FailureReason,
+		ErrorMessage:    reason,
 		OutputRef:       event.Terminal.OutputRef,
 		OutputDigest:    event.Terminal.OutputDigest,
 		SanitizerStatus: status,
