@@ -53,7 +53,18 @@ validate_archive() {
     echo "ONNX Runtime checksum mismatch for ${archive}; refetching" >&2
     return 1
   fi
-  tar -tzf "${archive}" | grep -qx "${expected_member}"
+  # Read the member list into a variable instead of piping tar into
+  # `grep -q`. The expected .so sits one line from the end of the
+  # archive, so `grep -q` exits while GNU tar still has a few bytes to
+  # write: tar dies with "stdout: write error" (SIGPIPE), pipefail turns
+  # that into a non-zero validate, and the fetch fails on a perfectly
+  # good archive — which is exactly what the v2026.12.24 release build
+  # did on ubuntu-24.04. macOS libarchive buffers the whole listing, so
+  # this never reproduced locally. Capturing the full listing first lets
+  # tar finish; the comparison then runs with no pipe to fail.
+  local members
+  members="$(tar -tzf "${archive}")"
+  printf '%s\n' "${members}" | grep -qx "${expected_member}"
 }
 
 if [[ -f "${cache}" ]] && validate_archive "${cache}"; then
