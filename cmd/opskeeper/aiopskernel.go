@@ -88,6 +88,10 @@ type agentKernelInput struct {
 	// Budget is the per-day token cap. Optional; nil runs unbudgeted, which
 	// is what "no cap configured" means.
 	Budget agentkernel.TokenBudget
+	// BudgetGate is usagebudget.AllowFunc — the block-budget scope gate
+	// (ai-usage-identity C 组). Optional: nil leaves the budget composed of
+	// the legacy cap alone, which is what "no ai_budgets wiring" means.
+	BudgetGate func(ctx context.Context, scopeType, scopeID string) (bool, string)
 
 	// Observe receives what each chat model call cost (ai-observability B 组).
 	// Optional: nil means the kernel does not observe.
@@ -140,6 +144,18 @@ func kernelHost(in agentKernelInput, persister *agentkernel.Persister) agentkern
 	var spender ports.TokenRecorder
 	if adapter := agentkernel.NewBudget(in.Budget, nil); adapter != nil {
 		budget, spender = adapter, adapter
+	}
+	if in.BudgetGate != nil {
+		// The scope gate composes onto the cap (or stands alone when no
+		// cap is configured — a block budget is a ceiling the operator
+		// built in the ai_budgets table, not a feature of the daily cap).
+		// See agentkernel.Budget.Gate: an unwired gate allows, a store
+		// error refuses.
+		if budget == nil {
+			budget = &agentkernel.Budget{Gate: in.BudgetGate}
+		} else {
+			budget.(*agentkernel.Budget).Gate = in.BudgetGate
+		}
 	}
 	host := agentkernel.Host{
 		// The bag is resolved per turn by chatruntime, which stamps it on

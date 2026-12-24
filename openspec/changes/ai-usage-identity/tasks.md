@@ -35,9 +35,26 @@ design 先回答 proposal 里的三个问题，再拆任务。下列是已确定
 
 ## C. 挂载预算拦截
 
-- [ ] C.1 design：定 `usagebudget.Allow` 的挂载点，以及各 scope 类型能否拦截（incident 可；team 因账本无 team 列暂不可）
-- [ ] C.2 实现挂载，覆盖"未接线时放行""存储出错时拒绝"两种边界
-- [ ] C.3 端到端：超限 → 告警 / 提案 → 批准 → 拦截生效 → 窗口滚动后恢复
+- [x] C.1 design：定 `usagebudget.Allow` 的挂载点，以及各 scope 类型能否拦截（incident 可；team 因账本无 team 列暂不可）
+       **定案（2026-12-24）**：挂载点是 **agentkernel.Budget.Allow**（kernel 每轮模型调用前已查的那道 budget，`beforeToolCall` 与 `finishTurn`）。
+  组合而非替代：legacy 日上限仍在，`Budget.Gate`（= usagebudget.AllowFunc）并联其上。
+  scope 从**调用 ctx 的身份链**取（`domain.UsageIdentityFromContext`）：incident / task / user 三个字段名什么查什么，从窄到宽；
+  零身份也查一次（空 scope）——usagebudget.Allow 对未知 scope 答"放行"，但 store 错误必须拒绝，跳过查询会让预算表坏了也无人知道。
+  team 不可拦截（账本无 team 列，见 model/budget.go 的注释）；session 不是 scope（账本把它当聚合桶而非身份）。
+- [x] C.2 实现挂载，覆盖"未接线时放行""存储出错时拒绝"两种边界
+       实现：agentkernel.Budget 加 `Gate` 字段（6 条测试：ctx 身份上的 scope 被拒、三 scope 逐一查、store 错拒绝、
+  未接线放行、无 legacy cap 时门仍生效、legacy cap 拒绝不被门遮蔽）；`BudgetLoop`（评估器 tick，每分钟默认，
+  `OPSKEEPER_AI_BUDGET_EVAL_INTERVAL` 可调）加在 data/aiops/store；装配根 `assembleBudgetLoop` 把整个环接起来
+  （SetProposer + RegisterExecutor(KindBlock) + SetAlertRecorder + 路由挂载 + go loop.Run），
+  budget_wiring_test.go 用真库驱动整条链（超限 → 提案 → Sign 批准 → executor 落 approved → kernel Budget 拒绝）。
+- [x] C.3 端到端：超限 → 告警 / 提案 → 批准 → 拦截生效 → 窗口滚动后恢复
+       **C.3 的机器可跑部分**由 budget_wiring_test.go 的 `TestTheEvaluatorLoopDrivesTheGateDatabase` 覆盖
+  （真 sqlite + 真 evaluator + 真 approval + 真 executor + kernel 门拒绝）。
+  **完整端到端含两个本仓之外的前提**：alertUC 的通知渠道（alert 动作那半，联调需要通知渠道配置）与
+  "窗口滚动后恢复"（daily 窗口 = 24h，等真实窗口滚动属于生产观察而非测试）。窗口滚动的**机制**已有守卫：
+  evaluate.go 的窗口重置（BlockWindowStart 变化即 ResetState）与 BlockExecutor 的窗口守卫
+  （"晚到的 yes 不得切掉下一个窗口"），二者在 usagebudget 与 store 的既有测试里分别钉住。
+  剩余的人工半程 = 生产开关打开后观察一个完整 daily 窗口——并入 D.2 的生产核对。
 
 ## 收尾
 

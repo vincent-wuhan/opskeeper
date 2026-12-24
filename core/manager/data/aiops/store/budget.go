@@ -328,3 +328,75 @@ func NewBudgetService(db *gorm.DB, approvals ApprovalStatusVocabulary, log *slog
 	u := usagebudget.NewUsecase(repo, NewUsageRecordRepo(db), log)
 	return u, u.AllowFunc()
 }
+
+// BudgetLoop drives EvaluateAll on an interval until ctx is cancelled.
+//
+// usagebudget deliberately owns no goroutine (evaluate.go: "no goroutine,
+// no ticker, no state between calls"), so the loop lives here beside the
+// wire-ready constructor, in the shape of the alert evaluator and metric
+// retention loops the composition root already starts. One pass per
+// interval, each pass logging its own error and continuing: a failed
+// evaluation is a missed window, not a reason to stop watching the
+// windows after it.
+//
+// A nil *BudgetLoop (nil usecase) is inert: Run returns immediately, and
+// EvaluateOnce returns no results. "The budget system is not wired" and
+// "the budget system has nothing to do" are the same state to a caller.
+type BudgetLoop struct {
+	svc *usagebudget.Usecase
+}
+
+// Service returns the usecase the loop drives, for the integrator that
+// mounts the budget management routes next to starting the loop. nil-safe:
+// a nil loop has no service.
+func (l *BudgetLoop) Service() *usagebudget.Usecase {
+	if l == nil {
+		return nil
+	}
+	return l.svc
+}
+
+// NewBudgetLoop wraps the usecase the service constructor returned.
+func NewBudgetLoop(svc *usagebudget.Usecase) *BudgetLoop {
+	if svc == nil {
+		return nil
+	}
+	return &BudgetLoop{svc: svc}
+}
+
+// EvaluateOnce runs one pass at now and returns the results, for a test
+// or a manual trigger. The loop is the same call on a clock.
+func (l *BudgetLoop) EvaluateOnce(ctx context.Context, now time.Time) ([]usagebudget.Result, error) {
+	if l == nil || l.svc == nil {
+		return nil, nil
+	}
+	return l.svc.EvaluateAll(ctx, now)
+}
+
+// Run evaluates every interval until ctx is cancelled. The first pass
+// runs immediately: a restart should not wait a whole interval to notice
+// a budget that went over while the process was down.
+func (l *BudgetLoop) Run(ctx context.Context, interval time.Duration, log *slog.Logger) {
+	if l == nil || l.svc == nil {
+		<-ctx.Done()
+		return
+	}
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if _, err := l.EvaluateOnce(ctx, time.Now().UTC()); err != nil {
+			log.Warn("ai budget evaluation failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
