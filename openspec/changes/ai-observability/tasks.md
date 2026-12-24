@@ -29,7 +29,7 @@
 - [x] 4.2 写入时价目快照计算 cost_computed_usd；展示与聚合取 reported 优先、computed 回退并标记来源
 - [x] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）——#172
 - [x] 4.4 预算超限 alert 动作接入现有告警闭环——#172
-- [x] 4.5 预算 block 动作生成 proposal 走 HITL 审批——#172。**拦截检查 `Allow` 尚未挂载**：挂载点需要调用方携带 scope 身份，而账本身份链只有 chat 路径盖章且 chat 不经账本装饰器；由 `ai-usage-identity` change 承接（其 C 组）
+- [x] 4.5 预算 block 动作生成 proposal 走 HITL 审批——#172。~~拦截检查 `Allow` 尚未挂载~~ **已由 `ai-usage-identity` C 组挂载（#203，2026-12-24）**：`agentkernel.Budget.Gate` 在 kernel 每轮模型调用前查 `usagebudget.Allow`（scope 取自调用 ctx 的身份链），评估器 tick / 告警 / 提案 / 审批执行器 / 管理路由同步接线；端到端链（超限 → 提案 → 批准 → 拒绝）有真库测试钉住
 - [ ] 4.6 成本环比异常检测与异常告警（含突增倍数与主要贡献维度）
 - [ ] 4.7 成本看板：按团队/用户/任务/事件/供应商/模型/时间段聚合
 

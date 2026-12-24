@@ -33,6 +33,12 @@ const (
 	UsageSourceInvestigator = "investigator"
 	UsageSourceLoop         = "loop"
 	UsageSourceHigress      = "higress"
+	// UsageSourceFlow is the flow designer's two model seams (flow_generate:
+	// natural-language → graph; flow_llm_node: an llm node's inference). It
+	// exists so those calls stop being filed as chat — the mislabel A.5
+	// accepted rather than break the whole INSERT batch, and A.7 widens the
+	// constraint to retire.
+	UsageSourceFlow = "flow"
 )
 
 // UsageRecord status values (CHECK-constrained on both MySQL and SQLite).
@@ -66,7 +72,7 @@ type UsageRecord struct {
 	Attempt int    `gorm:"not null;default:0;column:attempt"`
 
 	// Source names the producing path. See UsageSource*.
-	Source string `gorm:"size:16;not null;default:'chat';check:source IN ('chat','investigator','loop','higress');column:source"`
+	Source string `gorm:"size:16;not null;default:'chat';check:source IN ('chat','investigator','loop','higress','flow');column:source"`
 
 	// Identity chain (D3). SessionID is indexed — the session views
 	// aggregate on it; it is UsageSessionUnattributed when unknown. The

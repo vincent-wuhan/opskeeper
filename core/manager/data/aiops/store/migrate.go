@@ -76,4 +76,12 @@ func Migrate(db *gorm.DB) error {
 		// model.AIBudget.
 		&model.AIBudget{},
 	)
+	// ai_usage_records.source 的 CHECK 约束加 'flow'（ai-usage-identity
+	// A.7）。AutoMigrate 不改既有表的 CHECK——老部署带着四值约束，flow 行会
+	// 整批 INSERT 失败。drop + recreate 幂等：全新部署本来就没有旧约束，
+	// 结构体标签已带新值；MySQL 上 DROP 成功、SQLite 的 CHECK 内联在列
+	// 定义里没有具名约束可 drop（与 iam 的 chk_users_role 同一做法与理由）。
+	_ = db.Exec("ALTER TABLE ai_usage_records DROP CONSTRAINT chk_ai_usage_records_source").Error
+	_ = db.Exec("ALTER TABLE ai_usage_records ADD CONSTRAINT chk_ai_usage_records_source CHECK (source IN ('chat','investigator','loop','higress','flow'))").Error
+	return nil
 }

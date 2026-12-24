@@ -23,14 +23,16 @@ import (
 // role names no known path.
 const ledgerSourceChat = "chat"
 
-// The two sources a call's agent role can establish (change
-// ai-usage-identity, group A.5). Spelled here rather than imported from
-// model/aiops: the decorator is a shared observability package and must
-// not depend on the ledger's tables, and TestLedgerSourceIsAlwaysAValue-
-// TheColumnAccepts holds these to the column's own CHECK list.
+// The sources a call's agent role can establish (change
+// ai-usage-identity, group A.5; flow added by A.7). Spelled here rather
+// than imported from model/aiops: the decorator is a shared observability
+// package and must not depend on the ledger's tables, and
+// TestLedgerSourceIsAlwaysAValueTheColumnAccepts holds these to the
+// column's own CHECK list.
 const (
 	ledgerSourceInvestigator = "investigator"
 	ledgerSourceLoop         = "loop"
+	ledgerSourceFlow         = "flow"
 )
 
 // sourceFor decides which producing path one call is filed under.
@@ -62,6 +64,13 @@ func sourceFor(role, fallback string) string {
 		return ledgerSourceInvestigator
 	case isLoopPhaseRole(role):
 		return ledgerSourceLoop
+	case strings.HasPrefix(role, "flow_"):
+		// The flow designer's two seams both stamp a flow_ prefix
+		// (flow_generate, flow_llm_node — core/domains/biz/flow). Until A.7
+		// these were filed as the fallback (chat), because the CHECK list
+		// did not carry flow and one out-of-list value fails the whole
+		// INSERT batch.
+		return ledgerSourceFlow
 	default:
 		return fallback
 	}
