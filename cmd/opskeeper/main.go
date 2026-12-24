@@ -2326,6 +2326,10 @@ func main() {
 	// moment as the question. Nil here is "no tiers configured", and the
 	// chain runs ungated in that case.
 	var readerGate ports.SensitivityGate
+	// ai-usage-identity C 组：装配 ai-budget 环（评估器 tick / 告警 / 提案 /
+	// 审批执行器），先于 runtime——kernel 要拿它的门。管理路由在路由区挂
+	// （那里才有 handler 与 protected）。
+	budgetWiring := assembleBudgetLoop(db, dailyBudget, approvalUC, alertUC, rootCtx, cfg, log)
 	if kernel.UsesChatRuntime() {
 		rt, rterr := buildAIOpsRuntime(rootCtx, cfg, llmClient, toolsReg, aiopsRepo, fbClient, edgeUC, deviceUC, reg, log, bootstrapSkillReg, bootstrapAgentReg, llmSettingsResolver, kernelWiring{
 			Kernel:                 kernel,
@@ -2335,7 +2339,7 @@ func main() {
 			PiGRuntime:             pigRuntime,
 			Sensitivity:            readerGate,
 			StreamOptionsDecorator: modelRegistry.StreamOptionsDecorator(),
-		}, dailyBudget, chatUsageObserver)
+		}, dailyBudget, chatUsageObserver, budgetWiring)
 		if rterr != nil {
 			log.Warn("aiops runtime build failed — falling back to legacy kernel", slog.Any("err", rterr))
 			kernel = managersvcaiops.KernelLegacy
@@ -4066,6 +4070,14 @@ func main() {
 			// the service is wired (nil service → 501, the trace precedent).
 			aiopsHandler.SetPriceService(manageraiopsdata.NewPriceTableService(db))
 			aiopsHandler.RegisterPrices(protected)
+			// ai-usage-identity C 组：ai_budgets 管理路由。budgetWiring 由
+			// main 早处装配（kernel 需要它的门）；nil service = 预算环未
+			// 接线，四条路由挂 501（与价格的 nil 语义同形）。
+			if budgetWiring.Svc != nil {
+				aiopsHandler.SetBudgetService(budgetWiring.Svc)
+				aiopsHandler.SetBudgetMeasurer(budgetWiring.Svc)
+				aiopsHandler.RegisterBudgets(protected)
+			}
 			if nodeAgentHandler != nil {
 				nodeAgentHandler.Register(protected)
 			}
@@ -5567,6 +5579,11 @@ func buildAIOpsRuntime(
 	// built here: the ledger writer it writes through is the one the model
 	// plane assembled, and there is one of it.
 	observe ports.UsageObserver,
+	// The ai-budget loop parts (ai-usage-identity C 组): the kernel's budget
+	// gate and the loop main starts. Passed in rather than built here for the
+	// same reason observe is: the approval/alert collaborators and the route
+	// mounting live in main, and the gate is the composition of them.
+	budgetBudget *BudgetWiring,
 ) (*aiopschatruntime.Runtime, error) {
 	// 1. Model availability. The loop resolves its per-turn model through
 	//    the settings-backed PiG registry (pigRegistry) on every call, so
@@ -5711,12 +5728,17 @@ func buildAIOpsRuntime(
 			// one would pass it and then dereference nil on the first call.
 			kernelBudget = dailyBudget
 		}
+		// ai-usage-identity C 组：预算环（评估器 / 告警 / 提案 / 审批执行 /
+		// 路由）由 main 装配（budgetBudget），kernel 只拿走门。此前 4.3–4.5
+		// 交付的是库——行能建、评估能跑、审批能过，而没有任何一次模型调用
+		// 会被拒绝；C 组接的就是缺失的那一半（见 budget_wiring_test.go）。
 		k, kerr := newAgentKernel(agentKernelInput{
 			Models:                 wiring.Models,
 			Gate:                   kernelApprovalGate(wiring.Gate, log.With(slog.String("comp", "agentkernel-recovergate"))),
 			Sessions:               sessions,
 			Audit:                  wiring.Audit,
 			Budget:                 kernelBudget,
+			BudgetGate:             budgetBudget.Gate,
 			Observe:                observe,
 			Model:                  cfg.OpenAI.Model,
 			Driver:                 wiring.Kernel,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigagent"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
 )
@@ -94,8 +95,8 @@ func (h Host) Provider() (pigagent.DepsProvider, error) {
 // way on both paths") would be false, and the honest fix is to give the port
 // the estimate, not to guess one at this layer.
 type Budget struct {
-	// Checker is the legacy per-day cap. Required for the adapter to do
-	// anything; a nil checker yields a nil adapter so the deps field stays
+	// Checker is the legacy per-day cap. Optional now: a budget with only a
+	// Gate (ai-usage-identity C 组) still gates; a budget with neither is
 	// nil and the kernel runs unbudgeted, which is what "not configured"
 	// means here.
 	Checker TokenBudget
@@ -103,6 +104,18 @@ type Budget struct {
 	// session in the global bucket (0), which is what the single-tenant
 	// deployment is.
 	UserFor func(sessionID string) uint64
+	// Gate is usagebudget.AllowFunc: it refuses a scope while any of its
+	// enabled block budgets is approved (ai-usage-identity C 组). It is
+	// consulted with the scopes the call's identity chain names — incident,
+	// task, user, in that order — never the session id alone, because the
+	// ledger attributes usage by those columns and a budget only ever
+	// exists on one of them.
+	//
+	// nil = no budgets are wired; that allows, because "no gate" is "no
+	// budgets exist", not "everything is blocked". A gate that errors
+	// refuses (the reason carries the error): a control that cannot read
+	// its budgets must not answer "go ahead".
+	Gate func(ctx context.Context, scopeType, scopeID string) (bool, string)
 }
 
 // TokenBudget is the narrow seam onto the legacy checker.
@@ -135,13 +148,58 @@ func NewBudget(checker TokenBudget, userFor func(sessionID string) uint64) *Budg
 	return &Budget{Checker: checker, UserFor: userFor}
 }
 
+// BudgetScopeKind is the shared spelling of the three scope types the gate
+// is consulted with. It is declared here so the adapter and its tests name
+// the same strings as usagebudget's vocabulary without the adapter
+// importing usagebudget (the composition root passes AllowFunc in; this
+// package stays depending only on the kernel's own ports).
+const (
+	BudgetScopeIncident = "incident"
+	BudgetScopeTask     = "task"
+	BudgetScopeUser     = "user"
+)
+
 // Allow reports whether another model call may run.
 //
 // The reason is the checker's error text: it is what the operator sees in
 // the turn's terminal frame, and inventing a reason here would replace the
 // one that names the cap.
 func (b *Budget) Allow(ctx context.Context, sessionID string) (bool, string) {
-	if b == nil || b.Checker == nil {
+	if b == nil {
+		return true, ""
+	}
+	if b.Gate != nil {
+		// The scopes the identity chain names, in the order the ledger's
+		// own scope vocabulary goes from narrowest to widest. Any of them
+		// can refuse; the first refusal's reason is the one the operator
+		// reads, because it names the budget that was cut.
+		//
+		// An identity that names nothing is still consulted once, with
+		// the empty scope: the gate's own contract is that a store error
+		// refuses, and skipping the call entirely would let a broken
+		// budget table pass every call whose caller stamped no identity —
+		// exactly the calls a cut is hardest to see on. usagebudget.Allow
+		// answers an unknown scope with "allowed", so the empty consult
+		// costs one read and no false refusals.
+		id := domain.UsageIdentityFromContext(ctx)
+		scopes := []struct{ typ, val string }{
+			{BudgetScopeIncident, id.IncidentID},
+			{BudgetScopeTask, id.TaskID},
+			{BudgetScopeUser, id.UserID},
+		}
+		if id.IsZero() {
+			scopes = append(scopes, struct{ typ, val string }{"", ""})
+		}
+		for _, scope := range scopes {
+			if scope.typ != "" && scope.val == "" {
+				continue
+			}
+			if allowed, reason := b.Gate(ctx, scope.typ, scope.val); !allowed {
+				return false, reason
+			}
+		}
+	}
+	if b.Checker == nil {
 		return true, ""
 	}
 	if err := b.Checker.Check(ctx, b.userFor(sessionID), 0); err != nil {

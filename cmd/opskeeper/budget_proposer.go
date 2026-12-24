@@ -38,11 +38,21 @@ package main
 
 import (
 	"context"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
+	"github.com/vincent-wuhan/opskeeper/core/floor/config"
+	"gorm.io/gorm"
+
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/agentkernel"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
+	managerbizalert "github.com/vincent-wuhan/opskeeper/core/manager/biz/alert"
+	managerbizapproval "github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
+	manageraiopsdata "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
 
 	"github.com/vincent-wuhan/opskeeper/core/domain"
-	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
-	managerbizapproval "github.com/vincent-wuhan/opskeeper/core/manager/biz/approval"
-	manageraistore "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
 	modelapproval "github.com/vincent-wuhan/opskeeper/core/manager/model/approval"
 )
 
@@ -127,4 +137,58 @@ func (approvalStatusVocabulary) BudgetOutcomeOf(status string) string {
 }
 
 // Compile-time proof the vocabulary satisfies the store's port.
-var _ manageraistore.ApprovalStatusVocabulary = approvalStatusVocabulary{}
+var _ manageraiopsdata.ApprovalStatusVocabulary = approvalStatusVocabulary{}
+
+// budgetEvalInterval reads the evaluator tick from the environment, with a
+// default of one minute: the same order as the alert evaluator's interval,
+// and a window in which an approved block is noticed without the gate
+// polling the store on every call (Allow reads live, the tick only
+// maintains alerts and proposals).
+func budgetEvalInterval(cfg *config.Config) time.Duration {
+	if v := os.Getenv("OPSKEEPER_AI_BUDGET_EVAL_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return time.Minute
+}
+
+// BudgetWiring is what main hands buildAIOpsRuntime: the kernel's scope
+// gate, and the service whose routes the router block mounts later.
+type BudgetWiring struct {
+	Gate func(ctx context.Context, scopeType, scopeID string) (bool, string)
+	Svc  *usagebudget.Usecase
+}
+
+// assembleBudgetLoop builds the whole ai-budget loop in main's scope,
+// where the collaborators live (approvalUC for proposals and the block
+// executor, alertUC for the alert action), and returns the gate the
+// kernel needs plus the service for route mounting in the router block.
+//
+// The shape mirrors newBudgetWiring in budget_wiring_test.go — the test
+// drives this assembly's parts against a real database; what it cannot
+// reach (main's variable scope) is the three lines at the call site.
+func assembleBudgetLoop(db *gorm.DB, cap *llm.InMemoryBudget, approve *managerbizapproval.Usecase,
+	alerts *managerbizalert.Usecase, ctx context.Context, cfg *config.Config, log *slog.Logger) *BudgetWiring {
+	var tokenCap agentkernel.TokenBudget
+	if cap != nil {
+		// Typed nil must not become a non-nil interface (see the same note
+		// at the kernel budget site in buildAIOpsRuntime).
+		tokenCap = cap
+	}
+	_ = tokenCap // the cap itself is composed at the kernel site, not here
+	svc, gate := manageraiopsdata.NewBudgetService(db, approvalStatusVocabulary{}, log)
+	if svc == nil {
+		return &BudgetWiring{}
+	}
+	loop := manageraiopsdata.NewBudgetLoop(svc)
+	if approve != nil {
+		svc.SetProposer(newBudgetProposer(approve))
+		approve.RegisterExecutor(usagebudget.KindBlock, svc.BlockExecutor())
+	}
+	if alerts != nil {
+		svc.SetAlertRecorder(alerts)
+	}
+	go loop.Run(ctx, budgetEvalInterval(cfg), log.With(slog.String("comp", "ai-budget")))
+	return &BudgetWiring{Gate: gate, Svc: svc}
+}
