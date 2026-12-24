@@ -121,6 +121,51 @@ Each phase has explicit security and reliability evidence. Missing evidence bloc
 - Use canary tenants and incidents, compare quality and latency with current runtimes, and retain rollback to ChatRuntime or AgentTeams.
 - Promotion gate: role-specific benchmark parity or improvement with no safety regression.
 
+### Phase 2 promotion evidence（2026-12-24 记录，7.5）
+
+晋级门的七项逐条对照。**结论：六项目标内证据齐；第七项（E2E read-only
+incident）的 fake 半程齐、真 key 半程是外部前提未验——Phase 2 记为
+「待真 key 验收」而非「已晋级」。** 不因证据差一项就拔高，也不因外部
+前提把已验的六项说成没做。
+
+| 门项 | 证据 | 落地 |
+|---|---|---|
+| launch | 真 PiG v0.4.0 二进制构建 + 驱动跑通一轮（`make pig-rpc-smoke-check`）；`--mode rpc` + stdin `get_state` 探针 + `prompt` | #183（切片 A.6） |
+| heartbeat | 合成心跳（`HeartbeatIntervalMS`，默认 5s，`OPSKEEPER_PIG_HEARTBEAT_INTERVAL_MS` 可调）+ 心跳窗口离线推导 | #183 |
+| event normalization | `rpc_events.go` 纯函数翻译层：PiG RPC 小驼峰事件 → 六类 LifecycleEvent；无法识别的行记 progress 不判 failed | #183 |
+| cancellation | 非强杀 `Cancel` 写 `abort` 再等宽限期；`agent_settled` 前被 kill 时退出兜底取 `turn_end` 的 pending 终态 | #183 |
+| isolation | 沙箱四禁复检（ambient discovery / provider override / host write / direct credential）+ 0700 私有目录两条 0600 socket（gate + broker） | #183 / #187 |
+| audit completeness | 调用台账（`runtimemgmt_pig_tool_calls`，含 `admitted` 收尾）+ 审计行（allow/deny 均落）+ append-only 事件流（`runtimemgmt_pig_events`，6.2）| #187 / #206 |
+| E2E read-only incident | **fake 半程**：真驱动 + fake-PiG 子进程走完两条 socket（gate 放行 → broker 执行 → 结果回子进程；gate 拒绝 → 台账 denied 行 + 执行零次）；**真 key 半程**：未验——需要真 provider key，`TestRealPiGSmokeTurnAuthError` 只验到上游 401/403 的错误终态 | #187 fake；真 key 属外部前提 |
+
+**待真 key 的验收步骤**（7.2 的 runbook 半程）：在能访问真 provider 的环境设
+`ANTHROPIC_API_KEY`（或对应 provider 的 key）+ `OPSKEEPER_PIG_GATE_EXTENSION`
+/ `OPSKEEPER_PIG_HOST_TOOLS_EXTENSION` 指向两个扩展源码目录，跑
+`make pig-rpc-smoke-check HTTPS_PROXY=…`（当前该冒烟用假 key 断言 4xx 终态；
+换真 key 后它应走到 `completed` 且 `pig.host.status` 的结果出现在模型
+消息里——这一步没有自动化断言，是人工确认项）。确认后把 7.2 勾上、
+Phase 2 记为已晋级。
+
+### Phase 3 可执行扩展的验收标准（7.5 后半）
+
+Phase 3 的晋级门原文（上文）是「security review、sandbox escape tests、
+rollback、drift detection、no audit bypass」。落成本仓可核的具体标准：
+
+- **安全审查**：每个可执行扩展过 review（`pluginmanifest.Policy` 的既有机
+  制）；扩展的审批与签名验证是准入前置。
+- **沙箱逃逸测试**：对应的测试面已有先例（`core/edge/autonomy/escape_test.go`
+  一类）；PiG 侧要补的是「扩展在 PiG 进程内能做什么、不能做什么」的守卫。
+- **回滚**：共享发布模型（5.2）落地后由它承载；Phase 3 前不新建。
+- **drift detection**：能力对账（切片 A 的 `applyCapabilityDrift` 现为空，
+  PiG 不发能力观察——见 tasks 的切片 A 注记）；Phase 3 解这个约束时要先
+  定「能力观察从哪来」。
+- **no audit bypass**：已验——替换 gate 扩展也绕不过 broker 的二次裁决（#187
+  的两次裁决测试）；Phase 3 不削弱这个结构。
+
+**Phase 3 开头要先解的事实**：能力观察恒为空（切片 A 注记）、`Terminal.OutputRef`
+恒为空、发布模型与共享发布模型的迁移缝（5.2）。这三条记在 tasks 的切片 A /
+B 注记里，Phase 3 开工前重读。
+
 ## OPC Squad Execution Model
 
 - **Architecture owner:** runtime port, target-state contracts, and dependency boundary with `runtime-management-gap`.
