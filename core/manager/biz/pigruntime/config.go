@@ -2,6 +2,7 @@ package pigruntime
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -55,17 +56,55 @@ const DefaultHeartbeatIntervalMS = 5000
 var ErrDisabled = errors.New("pigruntime: runtime is not enabled")
 
 // Validate 校验配置必须 opt-in、固定版本并满足首切片沙箱约束。
+// Validate 校验配置必须 opt-in、固定版本并满足首切片沙箱约束。
+//
+// 逐项报错（6.3 诊断面）：ErrInvalidContract 之前对全部违规无差别，
+// 操作员只能逐项猜是哪一条。现在每一违规单独一条错误文本，指名失败
+// 的字段与期望——启动失败的诊断价值在于「下一个动作是什么」。
+// 多项违规全部报出（errors.Join），不是只报第一条：修一项重启又撞
+// 下一项，是配置排障里最浪费的一轮。
 func (c Config) Validate() error {
 	if !c.Enabled {
 		return ErrDisabled
 	}
-	if !c.Mode.Valid() || c.PinnedArtifact == "" || !IsDigest(c.ArtifactDigest) ||
-		c.HeartbeatWindow <= 0 || c.LaunchTimeoutMS <= 0 ||
-		c.HeartbeatIntervalMS < 0 ||
-		c.AmbientDiscovery || c.ProviderOverride || c.HostWrite || c.DirectCredential {
-		return ErrInvalidContract
+	var bad []error
+	if !c.Mode.Valid() {
+		bad = append(bad, fmt.Errorf("pig runtime: mode %q not in the closed set (executable/piglet)", string(c.Mode)))
 	}
-	return nil
+	if c.PinnedArtifact == "" {
+		bad = append(bad, fmt.Errorf("pig runtime: pinned artifact is empty — set OPSKEEPER_PIG_RUNTIME_ARTIFACT"))
+	}
+	if !IsDigest(c.ArtifactDigest) {
+		bad = append(bad, fmt.Errorf("pig runtime: artifact digest %q is not a 64-hex sha256", c.ArtifactDigest))
+	}
+	if c.HeartbeatWindow <= 0 {
+		bad = append(bad, fmt.Errorf("pig runtime: heartbeat window %d is not positive", c.HeartbeatWindow))
+	}
+	if c.LaunchTimeoutMS <= 0 {
+		bad = append(bad, fmt.Errorf("pig runtime: launch timeout %d ms is not positive", c.LaunchTimeoutMS))
+	}
+	if c.HeartbeatIntervalMS < 0 {
+		bad = append(bad, fmt.Errorf("pig runtime: heartbeat interval %d ms is negative (0 = default)", c.HeartbeatIntervalMS))
+	}
+	// 沙箱四禁（2.4）逐项报：操作员需要知道是哪一项被打开了。
+	for _, ban := range []struct {
+		on   bool
+		name string
+		desc string
+	}{
+		{c.AmbientDiscovery, "ambient discovery", "the subprocess must not discover ambient resources"},
+		{c.ProviderOverride, "provider override", "the subprocess must not override the provider config"},
+		{c.HostWrite, "host write", "the subprocess must not write the host"},
+		{c.DirectCredential, "direct credential", "the subprocess must not hold direct credentials"},
+	} {
+		if ban.on {
+			bad = append(bad, fmt.Errorf("pig runtime: %s is enabled — %s", ban.name, ban.desc))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %d configuration violation(s): %w", ErrInvalidContract, len(bad), errors.Join(bad...))
 }
 
 // heartbeatInterval 返回合成心跳的间隔，0 取默认值。
