@@ -1,6 +1,6 @@
 # OpsKeeper — Discovery 产出索引
 
-> **Last updated:** 2026-12-04
+> **Last updated:** 2026-12-24（状态增量刷新；架构与业务机制仍为 2026-12-04 full 侦查结论）
 > **Purpose:** 本目录是 codebase-discovery（full 模式）产出的 onboarding 文档集入口。仓库根 `README.md` 是既有维护者文档，按 write contract 未改动——本文件作为 discovery 视角的入口与其并存。
 
 ## 系统一句话
@@ -15,15 +15,42 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 
 | Doc | What's inside |
 |---|---|
-| [tech/current-architecture.md](./tech/current-architecture.md) | As-is 架构：12 模块依赖图（实测）、边界双闸门、AI 三条诊断链路、审批审计、feature flags |
+| [tech/current-architecture.md](./tech/current-architecture.md) | As-is 架构：12 模块依赖图（实测）、边界双闸门、AI 三条诊断链路、审批审计、AI 用量账本与可观测、feature flags |
 | [domain/domain-glossary.md](./domain/domain-glossary.md) | 全系统业务词汇（24 条，含代码名对照） |
 
-## 进度真相（interview 确认，2026-12-04）
+## 进度真相（interview 确认，2026-12-04；状态刷新 2026-12-24）
 
-- 基建五阶段（A–E）加权 **97.75% 认可**；但 `docs/opskeeper2-architecture.md` §六 停在 2026-10-16，**需回核 11 月的 release-v2026.11.0/.1/.2**（文档债，见下）
-- **openspec 是产品级 backlog**：9 个在途 change 全部需要、无一废弃（interview 确认）；archive 已恢复（mcp-eval-tools、per-role-model-routing 于 2026-12-04 归档）
-- **待归档**：无。**刚立项**：ai-observability（0/33）、runtime-management-gap（0/41）
-- **已合并 main**：ai-session-audit + mcp-eval-tools + per-role-model-routing 三线经 **PR #159** squash 合并（`213dd9a6`，2026-12-04）。合并前 CI 迭代出 5 类闸门问题并全部修复（协议白名单、哨兵豁免、deadcode ratchet、台账尺寸、PiG import 泄漏、web locale 环境分叉——详见 PR 评审记录）
+- 基建五阶段（A–E）加权 **97.75% 认可**（四阶段交付尺 99.5%）；`docs/opskeeper2-architecture.md` §六 已于 **2026-12-21 按 11 月三个 release 回核（PR #178，`c8558167`）**，文档债 #1 已完成
+- **openspec 是产品级 backlog**：在途 change 全部需要、无一废弃（interview 确认）；archive 已恢复
+- **已合并 main**：ai-session-audit + mcp-eval-tools + per-role-model-routing 三线经 **PR #159** squash 合并（`213dd9a6`，2026-12-04）。合并前 CI 迭代出 5 类闸门问题并全部修复（详见 PR 评审记录）
+- **最新发布 tag**：`v2026.11.2`（2026-11-30，`c1978e01`）。12 月合并的 PR 尚未打 release
+
+### main 状态（2026-12-24，HEAD `a80f8837`）
+
+- 12-05 以来 main 新增 37 个提交（PR #173–#210）；工作区干净，仅未跟踪 `wayfinder/`
+- **已归档**（12 月新增）：ai-session-audit（12-17，#176）、notifier-builtin-kernel-migration、marketplace-imbridge-fail-closed（12-21，#180）
+- **已合并待归档**（任务全勾、change 目录仍在）：open-webui-adopt-quick、open-webui-adopt-governance、context-compaction
+- **进行中 change**（tasks.md 勾选统计）：
+
+| change | 完成/待办 | 近期进展 |
+|---|---|---|
+| ai-usage-identity | 16 / 1 | 12-16 A 组（#174）；12-24 B 组 chat 进账本（#189）、C 组预算拦截挂载（#203）、A.7/D.1 落账来源（#204）；账本开关 UI（#210） |
+| pig-runtime-adapter | 31 / 13 | 12-22 重新规划（#182）；切片 A 对齐 PiG v0.4.0 RPC（#183）、切片 B 工具调用经 Manager 网关治理（#187）；事件流 6.2（#206）、终态净化（#208） |
+| ai-observability | 16 / 17 | 12-07–12-11 账本核心/观测面/成本/预算已合并（#162/#168/#171/#172）；余 3.2、4.6–4.7、5.x、6.x、7.x、8.x |
+| runtime-management-gap | 15 / 26 | #185：任务工作区、有界磁盘扫描、集中式凭据脱敏 |
+| team-memory-and-collaboration | 9 / 14 | #181：最近使用 Agent 本地记录 |
+| opskeeper-paperclip-feasibility | 17 / 10 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选 |
+| adapter-host-slice-s0 | 35 / 3 | — |
+| ops-daily-brief | 14 / 1 | — |
+| notifier-kernel-first-slice | 28 / 1 | — |
+| plugin-architecture-security-review | 9 / 4 | — |
+| plugin-architecture-recovery-plan | 28 / 49 | — |
+
+- **账本开关未在生产打开**：`agent/ai_usage_ledger_enabled` 启动时读取一次（开/关都需重启）；生产镜像（`v2026.11.30-patrol-certonly-amd64`，11-30 构建）早于账本代码，开开关前必须先发含账本代码的版本（#210 实测）
+
+## 数据口径备注
+
+- 仓库共 30 个 go.mod：核心 12 个（根、core、sdk + core 下 9 个：base/domains/edge/extension/faults/floor/harness/manager/pig）+ PiG extensions 7 + plugins 11（含 pig-ops 副本）。A-8「18 vs 12」的出入仍未与用户确认
 
 ## open-webui 借鉴排期（2026-12-07 立项，2026-12-08 更新：P1/P2/观测切片均已合并）
 
@@ -40,8 +67,8 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 
 ## 文档债（discovery 期间确认的维护待办，非本 run 范围）
 
-1. **回核 `docs/opskeeper2-architecture.md` §六**：把 11 月 3 个 release（v2026.11.0/.1/.2、walker-gate-A #157、#146-#158 各项）的完成项回写进度表，并把 §六 的进度刷新到当前日期——用户 2026-12-04 指示
-2. `docs/module-architecture.md` 模块表缺 base/domains/faults/extension 四模块、pig→edge 与 floor→edge 两条边
+1. ~~**回核 `docs/opskeeper2-architecture.md` §六**~~ ✅ 已完成：PR #178（`c8558167`，2026-12-21）按 11 月三个 release 回核，更正四处过时事实并新增「五阶段之外的交付」
+2. `docs/module-architecture.md` 模块表缺 base/domains/faults/extension 四模块、pig→edge 与 floor→edge 两条边（2026-12-24 复核：模块表 docs/module-architecture.md:83-89 仍只有 core/pig/manager/edge/floor/harness/sdk，仍 open）
 3. AGENTS.md 的 OPC/Pient 拓扑与 opskeeper 主线关系（interview Q4 未答，A-3 open）
 
 ## Open risks / 假设

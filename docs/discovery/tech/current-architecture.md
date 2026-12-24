@@ -1,7 +1,7 @@
 # Current Architecture
 
-> **Last updated:** 2026-12-04
-> **Scope:** OpsKeeper as-is 架构：模块图、边界规则、AI 链路、审批审计；本次侦查覆盖的部分
+> **Last updated:** 2026-12-24（增量刷新：合并状态、AI 用量账本与可观测段、账本开关；其余段落仍为 2026-12-04 full 侦查结论）
+> **Scope:** OpsKeeper as-is 架构：模块图、边界规则、AI 链路、审批审计、AI 用量账本；本次侦查覆盖的部分
 > **Mode:** full
 > **Status:** accepted knowledge unless flagged — see ../_discovery/assumptions-register.md
 
@@ -61,13 +61,22 @@ OpsKeeper 是一个 **Go 多模块 monorepo**（12 个 Go module，~2211 个 .go
 - **审计**：append-only audit_logs + audit_chain_head，HMAC-SHA256 链式（PrevHash/Hash），`OPSKEEPER_AUDIT_HMAC_KEY` 空 = 链关闭；词表封闭（action/resource 常量），新面新增词表项有护栏测试强制 re-export
 - **普遍模式**：nil-safe 降级——缺件不猜测（nil gate 报 ErrGateNotWired，nil key 降级链关闭，kernel 失败回落 legacy）
 
-## 会话审计面（ai-session-audit，PR #159 OPEN 待合并）
+## 会话审计面（ai-session-audit，PR #159 已于 2026-12-04 合并 `213dd9a6`，12-17 归档）
 
 - chat_messages assistant 行六列 usage 细分（旧行 NULL=未观察，非 0）
 - pigai DumpHook 挂 transport RoundTrip（进 socket 字节零漂移；Gemini 不覆盖[unchecked]——初判为上游拒绝 caller Fetch，待核）
 - ai_call_dumps：默认关、admin flag（ai_call_dump_enabled）、1MB 内联、TTL 7 天、读取需 admin+flag+审计留痕（含被拒尝试）
 - trace API（/v1/chat/sessions/{id}/trace + dumps/{message_id}）与控制台审计视图（SessionTrace.tsx）
 - 与 ai-observability（计划中的 usage ledger）互补：数字同源（同一 ObserveUsage），账本管成本、审计面管转写
+
+## AI 用量账本与可观测（ai-observability + ai-usage-identity，2026-12 合并）
+
+- **账本**（`ai_usage_records`，提案称"每次 AI 调用落一行"）：身份链（session / task / incident / user / gateway consumer / 非聊天路径落账来源）、三级模型身份（requested → served → upstream）、token 细分、耗时分解、成本。写入路径：`core/manager/observability/otelgenai` 装饰器扩展为 span+账本写入；chat 主路径由 kernel 用量观测端口接入（#189）；非聊天路径身份盖章（#174）
+- **代码落点**：`core/manager/biz/aiops/{usagewriter,usagepricing,usagebudget,usagepricingadmin,usagerecon}`（账本写入 `usagewriter/usagewriter.go`、预算判定 `usagebudget/evaluate.go:315` `Usecase.Allow`、价目 `usagepricing/pricing.go`）；查询面 `core/manager/service/aiops/usage_ledger.go`、`usage_sessions.go`
+- **成本治理**：`ai_price_tables`（写入时价目快照 cost_computed_usd，显示 reported 优先/computed 回退）、`ai_budgets`（scope × 周期 × token/成本上限）；超限 alert 接入告警闭环，block 生成 proposal 走 HITL；`agentkernel.Budget.Gate` 每轮模型调用前查 `usagebudget.Allow`（#203）
+- **查询面**：会话聚合投影、供应商健康（滑动窗口错误率/P95 延迟/failover 率 → healthy/degraded/unreachable）、成本与使用记录查询（#168、#171）
+- **开关**：`system_settings` 的 `agent/ai_usage_ledger_enabled`（与 `write_enabled` 独立）；**启动时读取一次，开/关都需重启**；生产尚未开启（#210；生产镜像早于账本代码，开之前须先发版）
+- **未完成**（ai-observability 16/17 待办）：route_id/failover 尝试链（3.2）、成本异常检测与看板（4.6–4.7）、Higress 网关流量入账（5.x）、GPU 算力观测（6.x）、AI 观测事件接入 incident（7.x）、指标族/Grafana/保留策略（8.x）
 
 ## Feature flags（主要的）
 
@@ -80,6 +89,7 @@ OpsKeeper 是一个 **Go 多模块 monorepo**（12 个 Go module，~2211 个 .go
 | OPSKEEPER_AUDIT_HMAC_KEY | 审计链（空=关闭） |
 | OPSKEEPER_ANTHROPIC/OPENAI/ZHIPU/GEMINI_* + system_settings llm.* | 模型路由（DB 行优先，60s 内生效） |
 | agent/ai_call_dump_enabled（system_settings） | dump 捕获（默认关；关→开需重启，开→关即时） |
+| agent/ai_usage_ledger_enabled（system_settings） | AI 用量账本写入（默认关；启动时读取一次，开/关都需重启） |
 
 ## 覆盖声明
 
