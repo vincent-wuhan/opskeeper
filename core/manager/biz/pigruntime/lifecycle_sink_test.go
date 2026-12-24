@@ -3,6 +3,7 @@ package pigruntime
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -464,5 +465,62 @@ func TestWithoutEventStreamTheSinkBehavesAsBefore(t *testing.T) {
 	sink, _ := sinkFixture(t)
 	if w, err := sink.ApplyEvent(baseEvent(LifecycleEventRegistered)); err != nil || !w.RuntimeTouched {
 		t.Fatalf("ApplyEvent without stream = (%+v, %v), want the pre-6.2 behaviour", w, err)
+	}
+}
+
+// ---- 终态内容脱敏（D 组收尾）：FailureReason 是唯一进库的自由文本 ----
+//
+// sanitize 包（rmg 4.5）交付后一直没有生产调用方：SanitizerStatus 闸门
+// 是实的，门后没有流水线。本切片把门后接上——终态的 FailureReason 是
+// 进 TaskResult 的唯一自由文本字段（OutputRef 恒空见切片 A 注记；
+// SanitizerNotes 由本层生成），它过 sanitize.Text。
+//
+// 「Sanitized=true 恒真」的现状因此改写：不是驱动声称了什么，而是本层
+// 真跑了流水线（scrubbed 计数进 notes，审计可查）。
+
+func terminalEvent(t *testing.T, reason string) LifecycleEvent {
+	t.Helper()
+	e := baseEvent(LifecycleEventFailed)
+	e.Terminal = &TerminalResult{
+		State:         TerminalFailed,
+		FailureReason: reason,
+		Sanitized:     true, // 驱动声明；本层仍然重跑流水线（见测试断言）
+		CompletedAt:   e.OccurredAt,
+	}
+	return e
+}
+
+func TestTerminalFailureReasonIsSanitizedBeforePersist(t *testing.T) {
+	// 一条 provider 错误消息里带 key 形状的串（decoy，与审计豁免表登记
+	// 的同款），持久化后必须不再是原样。
+	const dirty = "pig turn error: anthropic: HTTP 401: invalid sk-decoy-sanitizer-must-not-reach-evidence"
+	sink, store := sinkFixture(t)
+	if _, err := sink.ApplyEvent(terminalEvent(t, dirty)); err != nil {
+		t.Fatalf("ApplyEvent: %v", err)
+	}
+	if len(store.results) != 1 {
+		t.Fatalf("results = %d, want 1", len(store.results))
+	}
+	got := store.results[0]
+	if strings.Contains(got.ErrorMessage, "sk-decoy-sanitizer-must-not-reach-evidence") {
+		t.Fatal("failure reason reached the task result unsanitized")
+	}
+	if got.SanitizerStatus != model.SanitizerStatusApplied {
+		t.Fatalf("status = %q, want applied — the pipeline ran here, not the driver's claim", got.SanitizerStatus)
+	}
+	if !strings.Contains(got.SanitizerNotes, "scrubbed") {
+		t.Fatalf("notes = %q, want the scrub count recorded for audit", got.SanitizerNotes)
+	}
+}
+
+func TestTerminalSanitizeKeepsTheReasonText(t *testing.T) {
+	// 脱敏不是删除：错误文本里「排障要用的部分」必须在。
+	sink, store := sinkFixture(t)
+	if _, err := sink.ApplyEvent(terminalEvent(t, "pig turn error: anthropic: HTTP 429: rate limit exceeded")); err != nil {
+		t.Fatalf("ApplyEvent: %v", err)
+	}
+	got := store.results[0]
+	if !strings.Contains(got.ErrorMessage, "HTTP 429: rate limit exceeded") {
+		t.Errorf("the reason lost its diagnostic text: %q", got.ErrorMessage)
 	}
 }
