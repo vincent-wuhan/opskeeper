@@ -60,6 +60,10 @@ const SettingsIntegrations = lazy(() => import('@/pages/settings/Integrations'))
 const SettingsPreferences = lazy(() => import('@/pages/settings/Preferences'));
 const SettingsAgent = lazy(() => import('@/pages/settings/Agent'));
 const SettingsAbout = lazy(() => import('@/pages/settings/About'));
+// 关于（独立入口）：同一个 About 组件，两个路由——设置内的分类页与侧边栏
+// 的独立项。页面的内容只有一份，入口有两个：低频查版本的运维不必先走进
+// 设置的左 rail。
+const StandaloneAbout = lazy(() => import('@/pages/settings/About'));
 const SettingsSecrets = lazy(() => import('@/pages/settings/Secrets'));
 const SettingsHealth = lazy(() => import('@/pages/settings/Health'));
 const SettingsUpgrade = lazy(() => import('@/pages/settings/Upgrade'));
@@ -130,6 +134,8 @@ export default function App() {
             /home and is reachable from the sidebar's 首页 entry. */}
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        {/* /about — 版本信息（运行中二进制绑定的发布记录）。侧边栏独立入口。 */}
+        <Route path="/about" element={<StandaloneAbout />} />
         <Route path="/home" element={<HomePage />} />
         <Route path="/chat/:sessionId" element={<ChatThreadPage />} />
         {/* ai-session-audit：会话审计视图（逐轮 token/成本/耗时 + dump

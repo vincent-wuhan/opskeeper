@@ -4008,6 +4008,13 @@ func main() {
 				w.Header().Set("content-type", "application/json")
 				_, _ = w.Write([]byte(`{"manager_version":"` + version + `"}`))
 			})
+			// /v1/about — 「关于」页：运行中二进制绑定的发布记录（来自内嵌
+			// RELEASE_VERSION.json）。与 /v1/version 分开：那个是 SPA 比
+			// edge 版本的稳定单字段契约，这个是给人看的 release 元数据。
+			protected.Get("/v1/about", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("content-type", "application/json")
+				_ = json.NewEncoder(w).Encode(aboutPayload())
+			})
 			// /v1/version/deployment — rich deployment view
 			// (Manager, Worker, plugin, server composition + health
 			// + dependencies + one worked recovery example). Auth

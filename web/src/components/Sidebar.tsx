@@ -35,6 +35,7 @@ import {
   ClipboardCheck,
   Plus,
   FileBarChart,
+  Info,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { SessionList } from './SessionList';
@@ -567,6 +568,10 @@ export function Sidebar() {
         )}
         <SidebarNavItem to="/admin/audit" icon={UsersRound} label={tr('审计日志', 'Audit log')} level={2} />
         <SidebarNavItem to="/settings/health" icon={Settings} label={tr('设置', 'Settings')} level={2} />
+        {/* 关于：运行中二进制绑定的发布记录。低频但必要——排障第一问
+            就是「跑的是哪个版本」。与管理区同层（都是低频入口），不进
+            设置的左 rail：找版本信息不必先打开设置。 */}
+        <SidebarNavItem to="/about" icon={Info} label={tr('关于', 'About')} level={2} />
       </div>
 
       {deleteTarget && (
