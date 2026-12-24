@@ -32,16 +32,27 @@ function short(hash: string): string {
 export default function About() {
   const { tr } = useI18n();
   const [info, setInfo] = useState<AboutInfo | null>(null);
+  // loaded 区分「还在读」与「读到了、但没有发布记录」：请求返回之前
+  // info 也是 null，若无此标志，加载中会先闪现一帧「开发构建」的假状态，
+  // 随后再跳成真状态。同理，请求失败 (loaded && info === null) 要显示
+  // 「版本信息不可用」，不能冒充开发构建。
+  const [loaded, setLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     void getAboutInfo()
       .then((r) => {
-        if (!cancelled) setInfo(r);
+        if (!cancelled) {
+          setInfo(r);
+          setLoaded(true);
+        }
       })
       .catch(() => {
-        if (!cancelled) setInfo(null);
+        if (!cancelled) {
+          setInfo(null);
+          setLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -87,7 +98,11 @@ export default function About() {
           )}
         </div>
 
-        {release ? (
+        {!loaded ? (
+          <div className="mt-4 rounded-lg border border-dashed border-zinc-200 px-4 py-5 text-center text-xs text-zinc-400 dark:border-zinc-800 dark:text-zinc-500">
+            {tr('正在读取版本信息…', 'Loading version info…')}
+          </div>
+        ) : release ? (
           <>
             {/* The commit as the hero: large monospace hash, linked to GitHub */}
             <div className="mt-4 flex items-baseline gap-2.5">
@@ -161,6 +176,11 @@ export default function About() {
               </Meta>
             </dl>
           </>
+        ) : info === null ? (
+          /* Fetch failed: do not claim a dev build — say the info could not be read. */
+          <div className="mt-4 rounded-lg border border-dashed border-zinc-200 px-4 py-5 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+            {tr('无法读取版本信息（/v1/about 请求失败）', 'Could not read version info (/v1/about failed)')}
+          </div>
         ) : (
           /* No release record: a dev build. Say so instead of guessing. */
           <div className="mt-4 rounded-lg border border-dashed border-zinc-200 px-4 py-5 text-center dark:border-zinc-800">
