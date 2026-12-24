@@ -2,6 +2,16 @@
 
 本文件记录 opskeeper 各版本的主要变更。最新在上。
 
+## 2026.12.24 — 2026-12-24
+
+- Bind this release to backend source `c2545a991b509174a6f625890a2f96d8808aafc3` (main HEAD at signing: the release-precondition and tag-triggered production deploy commit), TeamHarness `1.0.76`, installer `1.4.3`, web tree `b5c07840b29e4aa2a6e71165c6ed08b2171b340b`.
+- AI usage ledger goes operable: the boot-time gate `ai_usage_ledger_enabled` now has a console switch (Settings → Agent), and this is the first release image that ships the ledger core, the kernel usage observer (chat model calls recorded with tokens/cost/latency/TTFT), budget interception (`ai_budgets` alert/block), and the `flow` usage source. Requires enabling the switch and a restart; the flag is read once at boot.
+- PiG runtime adapter slices A+B: RPC protocol alignment with real PiG v0.4.0, the gate/broker channel pair with the `admitted` tool-call state, directory artifacts for the launcher, and the `pig.host.status` host-tools extension.
+- Runtime management: bounded workspace scan (3.3), per-task workspaces with retention classes (3.2), centralized credential sanitization now applied to terminal failure reasons, and the append-only runtime event stream (`runtimemgmt_pig_events`, idempotent replay).
+- Paperclip read adapter: keyset-paged incident reads and a read-only aggregate endpoint behind a static service token, so the Paperclip plugin can mirror OpsKeeper incidents with zero host-side changes.
+- The About page shows the release record bound into the running binary (`/v1/about`, embedded `RELEASE_VERSION.json`) plus a standalone `/about` sidebar entry.
+- Release engineering: ONNX Runtime pins restored to the upstream v1.20.1 assets after the November outage, TeamHarness version carriers aligned at 1.0.76, and a tag-triggered deploy job now pushes stable releases to the Aliyun production host over SSH with sha256 verification, compose backup and an automatic health-gated rollback.
+
 ## 2026.11.2 — 2026-11-30
 
 - Bind this release to backend source `c1978e01b2df9d778d5b5ece3a836433354ae8d2` (main HEAD at signing: the exploration harness foundation, the query_incidents MCP fix, the doc alignment and the Dockerfile.web syntax-directive removal).
