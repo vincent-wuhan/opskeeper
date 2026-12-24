@@ -29,10 +29,10 @@ import pytest
 GATE_REL = Path("scripts/check_release_version.py")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-VERSION = "2026.11.2"
-TAG = "v2026.11.2"
-BASELINE = "main@c1978e01b2df9d778d5b5ece3a836433354ae8d2"
-BACKEND_COMMIT = "c1978e01b2df9d778d5b5ece3a836433354ae8d2"
+VERSION = "2026.12.24"
+TAG = "v2026.12.24"
+BASELINE = "main@c2545a991b509174a6f625890a2f96d8808aafc3"
+BACKEND_COMMIT = "c2545a991b509174a6f625890a2f96d8808aafc3"
 
 
 def load_gate():
@@ -54,7 +54,7 @@ def scaffold(root: Path, *, manifest_overrides: dict | None = None) -> Path:
     (root / "scripts").mkdir(parents=True, exist_ok=True)
     (root / "VERSION").write_text(f"{TAG}\n", encoding="utf-8")
     (root / "CHANGELOG.md").write_text(
-        f"## {VERSION} — 2026-11-30\n\n{BACKEND_COMMIT} teamharness {harness_version}\n",
+        f"## {VERSION} — 2026-12-24\n\n{BACKEND_COMMIT} teamharness {harness_version}\n",
         encoding="utf-8",
     )
     manifest = {
