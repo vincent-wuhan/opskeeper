@@ -137,6 +137,10 @@ RUN go mod download
 
 # Copy the rest of the repo (build context = repo root).
 COPY . .
+# The About page embeds the release manifest from the manager package.
+# The repo has a `{}` dev placeholder there; the release source of truth is
+# the root manifest, so replace it in this build context before compiling.
+COPY RELEASE_VERSION.json ./cmd/opskeeper/release_version.json
 
 # Select the ONNX Runtime archive by the requested image platform. A locally
 # staged cache avoids external downloads in restricted networks; a clean

@@ -70,6 +70,9 @@ const ROUTE_DEFS: RouteDef[] = [
   { path: '/settings/channels', zh: '设置 / 渠道', en: 'Settings / Channels', keywords: ['channels', 'qudao', 'bots', 'im'], group: '设置' },
   { path: '/settings/integrations', zh: '设置 / 集成', en: 'Settings / Integrations', keywords: ['integrations', 'jicheng'], group: '设置' },
   { path: '/settings/upgrade', zh: '设置 / 升级', en: 'Settings / Upgrade', keywords: ['upgrade', 'shengji', 'version'], group: '设置' },
+  // 关于：运行中二进制绑定的发布记录（版本 / 提交 / 发布日期）。侧边栏
+  // 独立入口，不在设置的 rail 里——找版本信息不必先打开设置。
+  { path: '/about', zh: '关于', en: 'About', keywords: ['about', 'version', 'release', 'commit', 'banben', 'guan_yu'], group: '设置' },
   { path: '/settings/preferences', zh: '设置 / 偏好', en: 'Settings / Preferences', keywords: ['preferences', 'pianhao'], group: '设置' },
   { path: '/settings/about', zh: '设置 / 关于', en: 'Settings / About', keywords: ['about', 'guanyu'], group: '设置' },
 
