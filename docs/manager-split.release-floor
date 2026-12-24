@@ -14,8 +14,13 @@
 #
 #   候选（第三份就是本文件）                     组内 import   跨组 import   切断的硬约束
 #   docs/manager-split.proposed 53 6 0 / 0
-#   docs/manager-split.constrained 61 4 0 / 0
-#   docs/manager-split.release-floor 46 19 0 / 0
+#   docs/manager-split.constrained 62 4 0 / 0
+#   docs/manager-split.release-floor 46 20 0 / 0
+#
+# pig-runtime-adapter 6.2 事件流（PR 待开）：本文件跨组 19 → 20、constrained 组内 61 → 62。
+# 来源：pigruntime → runtimemgmt 既有缝（independent → core）上又多一条 import
+#（data/pigruntime 的 RuntimeEventStore import model/runtimemgmt 的事件行），4 → 5。
+# 不是新的耦合方向，是既有缝的权重 +1。constrained 因同组只动组内。
 #
 # **pig-runtime-adapter 切片 B（#187）：本文件的跨组 18 → 19。** host_status 工具读 runtime 记录，
 # 在 pigruntime → runtimemgmt 这条**既有**缝（independent → core）上多了一条 import，3 → 4。

@@ -51,6 +51,17 @@ type RuntimeMgmtStore interface {
 	SaveTerminalResult(result model.TaskResult) error
 }
 
+// EventAppend 是 append-only 事件流的追加口（pig-runtime-adapter 6.2）。
+// 实现在 data/pigruntime（runtimemgmt_pig_events 表）；归一层只见这一
+// 个方法：事件流是记录，不是决策输入，读路径不经过它。可选——nil 时
+// 不落流（装配不接线 = 流不存在），归一化行为完全不变。
+type EventAppend interface {
+	// AppendEvent 追加一条已归一的事件。run 是一次 Launch 的标识，
+	// 与事件的 Sequence 构成幂等键：消费循环重试同一事件不重写。
+	// 返回的行 id 供调用方日志关联。
+	AppendEvent(event LifecycleEvent, run string) (int64, error)
+}
+
 // LifecycleSink 把一个 PiG RuntimeDescriptor 钉住的事件流归一为注册表与
 // 任务终态写入。零 goroutine：ApplyEvent 由驱动的消费方（装配根的观察
 // 循环或测试）同步调用，写入顺序即事件顺序。
@@ -60,6 +71,8 @@ type RuntimeMgmtStore interface {
 // drift 并入 HealthReason（degraded / rejected）。不另开第二条健康写路径。
 type LifecycleSink struct {
 	store      RuntimeMgmtStore
+	events     EventAppend
+	run        string
 	descriptor RuntimeDescriptor
 	admission  AdmissionConfig
 }
@@ -77,6 +90,19 @@ type AdmissionConfig struct {
 // 取事件 OccurredAt（驱动已归一为 UTC），不引入第二时钟。
 func NewLifecycleSink(store RuntimeMgmtStore, descriptor RuntimeDescriptor) (*LifecycleSink, error) {
 	return NewLifecycleSinkWithAdmission(store, descriptor, AdmissionConfig{})
+}
+
+// WithEventStream 附挂事件流（6.2）。events 为 nil 或 run 为空即不落流
+// （装配未接线时的行为与 6.2 之前完全一致）；返回新 sink 而不是改方法
+// 签名——既有构造点不动，装配根链式加一行。
+func (s *LifecycleSink) WithEventStream(events EventAppend, run string) *LifecycleSink {
+	if s == nil || events == nil || run == "" {
+		return s
+	}
+	s2 := *s
+	s2.events = events
+	s2.run = run
+	return &s2
 }
 
 // NewLifecycleSinkWithAdmission 构造带能力对账的归一层。manifest 非空时
@@ -123,6 +149,7 @@ type SinkWrite struct {
 	RuntimeTouched bool // 注册或心跳写落到 runtimemgmt_runtimes
 	Heartbeat      bool // 本次写刷新了 LastHeartbeatAt
 	TaskResult     bool // 终态结果写落到 runtimemgmt_task_results
+	EventStreamed  bool // 事件落到 runtimemgmt_pig_events（流已接线时恒 true）
 }
 
 // ErrTerminalRejected 表示终态事件的脱敏裁决无法保守映射，结果被拒绝
@@ -151,6 +178,15 @@ var ErrAdmissionRejected = errors.New("pigruntime: capability admission rejected
 func (s *LifecycleSink) ApplyEvent(event LifecycleEvent) (SinkWrite, error) {
 	if err := event.Validate(); err != nil {
 		return SinkWrite{}, err
+	}
+	// 先流后归一（6.2）：事件流是第一手记录——归一写失败（注册表写不进、
+	// 终态被拒）时「发生过什么」仍在流里，排障靠它而不是靠没有。流的
+	// 追加失败不挡归一：流是记录，卡住记录不能让派生行也停摆——错误
+	// 返回给调用方（观察循环记日志），归一继续。
+	if s.events != nil {
+		if _, err := s.events.AppendEvent(event, s.run); err != nil {
+			return SinkWrite{}, fmt.Errorf("pigruntime: append event stream: %w", err)
+		}
 	}
 	if event.RuntimeID != s.descriptor.RuntimeID || event.TenantID == "" || event.TaskID == "" {
 		return SinkWrite{}, ErrInvalidContract

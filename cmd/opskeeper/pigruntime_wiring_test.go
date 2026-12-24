@@ -15,6 +15,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/audit"
 	pigruntime "github.com/vincent-wuhan/opskeeper/core/manager/biz/pigruntime"
+	pigruntimedata "github.com/vincent-wuhan/opskeeper/core/manager/data/pigruntime"
 	runtimemgmtstore "github.com/vincent-wuhan/opskeeper/core/manager/data/runtimemgmt/store"
 	runtimemgmtmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/runtimemgmt"
 )
@@ -48,6 +49,11 @@ func newPigTestDB(t *testing.T) *gorm.DB {
 	}
 	if err := runtimemgmtstore.Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	// 事件流表（6.2）：sink 的每次 ApplyEvent 都先落流，装配的测试库里
+	// 必须有它，否则第一条事件就报「no such table」而吞掉注册行。
+	if err := pigruntimedata.MigrateRuntimeEventTable(db); err != nil {
+		t.Fatalf("migrate pig events: %v", err)
 	}
 	return db
 }
