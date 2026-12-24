@@ -9,7 +9,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 
 ## Coverage
 
-**full**（用户作为干系人逐题验证）。已覆盖：模块图/边界规则（H，清单实测）、manager 控制面与 AI 三条诊断链路（H，路由/表/phase 直读）、审批审计机制、openspec 变更管理与真实进度（H）。map only：edge 节点面内部、harness 评测细节、web 前端组件、plugins 内部。excluded：deploy/、site/。**未深读区域的具体机制标注 [unchecked]**。
+**full**（用户作为干系人逐题验证；2026-12-24 做了 Phase 1 深读增量，6 路 scout @ `a80f8837`）。已覆盖：模块图/边界规则（H，go.mod + scripts/modulecheck 实测）、manager 控制面与 AI 三条诊断链路（H）、AI 用量账本与可观测（H，表/生产者/预算门/端点）、PiG 运行时适配（H）、节点面 policygate/gatesocket/toolbroker 与 runtime-management-gap 已落部分（H）、notifier/Paperclip/HITL 治理与审批指纹（H）、openspec 变更管理与真实进度（H）。map only：harness 评测细节、web 前端组件（除观测/设置页）、plugins 内部、edge collector mapper、PiG 上游源码（不在本仓）。excluded：deploy/、site/。
 
 ## 文档
 
@@ -74,3 +74,8 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 ## Open risks / 假设
 
 完整清单见 [`_discovery/assumptions-register.md`](../_discovery/assumptions-register.md)。当前 open：A-2（缺口清单时效）、A-3（AGENTS.md 拓扑关系）、A-6（文档分工）、A-8（18 vs 12 模块口径）。
+
+2026-12-24 Phase 1 深读新增 open 项（详见 current-architecture「文档/代码不一致」节）：
+- **A-9**：9 项文档/注释与代码矛盾——最有影响的是 pigruntime 事件流 `run` 传 RuntimeID 导致多次 Launch 会 ErrEventConflict 并挡住宿主归一（pigruntime_wiring.go:212 vs lifecycle_sink.go:96-107）、lifecycle_sink.go:183-186 注释与实现相反、事件流写脱敏前文本、生产只装配不驱动 Launch；另有 notify 过期注释、openspec 勾选过期等
+- **A-10**：预算门实际在工具调用前/续轮处拦（runstate.go:399,566），首轮模型调用前不拦，与 tasks 4.5 措辞有差异
+- **A-11**：账本字段未完全生产（attempt 恒 0、own/queued/retried 无生产者、usagerecon 无生产调用方、装饰器路径 TTFT 恒 nil、kernel 路径 5 列审计字段为 NULL）

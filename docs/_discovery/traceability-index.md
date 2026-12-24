@@ -26,5 +26,20 @@
 | C-17 | AI 用量账本：ai_usage_records / ai_price_tables / ai_budgets；代码在 core/manager/biz/aiops/usage*；chat 进账本 #189；预算拦截挂载 #203 | openspec/changes/ai-observability/{proposal.md,tasks.md}；ls core/manager/biz/aiops；git log #171/#172/#189/#203 | H | tech/current-architecture.md |
 | C-18 | 账本开关 agent/ai_usage_ledger_enabled 启动时读一次、开/关需重启；生产未开启且生产镜像早于账本代码 | git show a80f8837（#210） | H | tech/current-architecture.md |
 | C-19 | go.mod 共 30：核心 12 + PiG extensions 7 + plugins 11 | find 实测 2026-12-24 | H | project-readme.md |
+| C-20 | 模块声明依赖边：root→9 模块；manager→core/base/domains/edge/extension/floor/pig/sdk（edge 仅测试）；domains→core/base/floor/pig；pig→core/edge；floor→core/edge/sdk；faults→core/harness；modulecheck 七组检查（BC/PiG 边界/pin/test-only/floor 隔离/sentinel/build artifacts）+ checkArchLint | 各 go.mod require 块；scripts/modulecheck/{main,archlint}.go；Makefile:612-629,1018-1052；.go-arch-lint.yml | H | tech/current-architecture.md |
+| C-21 | Chat 内核默认 `pig-sdk`（service.go:135-148）；HistoryLimit 默认 50 且保留；compaction opt-in 默认关（runtime.go:243-245,352-360；compaction.go:41-54） | 代码实测 2026-12-24 | H | tech/current-architecture.md |
+| C-22 | kernel 落地 persist.go:167-171 只写 prompt/completion/request_id，其余审计列仅 legacy 写（agent.go:468-472） | core/manager/biz/aiops/agentkernel/persist.go；agent/agent.go | H | tech/current-architecture.md |
+| C-23 | Loop 七阶段 + recovered↔approved 回滚 + failed/aborted 终态 + 事件日志恢复 | core/manager/biz/loop/orchestrator.go:51-73,379-388,498,525 | H | tech/current-architecture.md |
+| C-24 | 账本表 ai_usage_records 字段/CHECK、写入两路生产者（otelgenai 装饰器 + kernel UsageObserver）、异步 best-effort writer | model/aiops/usage_record.go；observability/otelgenai/ledger_capture.go；cmd/opskeeper/usage_observer_adapter.go；usagewriter/usagewriter.go | H | tech/current-architecture.md |
+| C-25 | 成本 dual value reported 优先/computed 回退 + flush 时价目快照；预算 EvaluateAll + Allow（读库失败拒） | usage_ledger.go:146-150；usagewriter.go:337-374；usagepricing/pricing.go:141-167；usagebudget/evaluate.go:315-330 | H | tech/current-architecture.md |
+| C-26 | 预算门挂载点 runstate.go:399（工具前）与 :566（续轮）——首轮模型调用前不拦 | core/pig/pigagent/runstate.go；agentkernel/deps.go:104-200；cmd/opskeeper/main.go:5751 | H | tech/current-architecture.md |
+| C-27 | pigruntime 契约/驱动/两通道治理/事件流 append-only/终态脱敏；已知 4 项不一致（run=RuntimeID、注释反实现、脱敏前写流、生产只装配不驱动） | biz/pigruntime/{contracts,process_driver,rpc_events,gate_service,broker_service,gateway,lifecycle_sink}.go；data/pigruntime/event_log.go；cmd/opskeeper/pigruntime_wiring.go:212；main.go:691 | H | tech/current-architecture.md；assumptions A-9 |
+| C-28 | edge 装配/ gate Admit 流程/三道围栏/receipt/toolbroker 复检/沙箱 | cmd/opskeeper-edge/{agent,policy}.go；core/edge/{policygate/gate,fence,policy,gatesocket/server,toolbroker/server,cmdpolicy/sandbox}.go | H | tech/current-architecture.md |
+| C-29 | runtime-management-gap 已落部分：workspace 五分区/有界扫描 20000/集中脱敏（唯一生产调用方 lifecycle_sink.go:410）；Reclaim/Aggregate 无生产调用方 | biz/runtimemgmt/workspace/{workspace,scan}.go；core/base/pkg/sanitize/sanitize.go；cmd/opskeeper/runtimemgmt_worker_wiring.go | H | tech/current-architecture.md |
+| C-30 | team-memory 第一层仅前端 localStorage recentAgents.ts（上限 8） | web/src/store/recentAgents.ts | H | tech/current-architecture.md |
+| C-31 | notifier kernel 已迁移（installedView 唯一渠道来源、六内置渠道走 kernel 准入、webhook errcode 判失败） | core/base/pkg/notify/{registry,resolver,webhook}.go；core/manager/biz/notify/{notify,policy}.go | H | tech/current-architecture.md |
+| C-32 | Paperclip 只读聚合（键集翻页、三重 fail-closed、双 token）+ HITL 门 A 五项强绑定 fail-closed | server/alert/paperclip/http.go；base/pkg/auth/middleware.go；biz/hitl/external.go | H | tech/current-architecture.md |
+| C-33 | 审批指纹重审（payload_changed→rejected 不执行）、OnPayloadChanged 审计汇、RecoverGate、resume 快照无生产消费方 | biz/approval/fingerprint.go；cmd/opskeeper/approval_payload_changed_audit.go；agentkernel/recovergate.go；decorators/resume_snapshot.go | H | tech/current-architecture.md |
+| C-34 | 文档/代码不一致 9 项（A-9） | 各条 path:line 见 6 路 scout 报告与 current-architecture「文档/代码不一致」节 | H | assumptions-register A-9 |
 
 <!-- Phase 1 recon 后追加 C-8+；interview 确认的声明以 "用户（维护者）, <date>" 为证据源。 -->
