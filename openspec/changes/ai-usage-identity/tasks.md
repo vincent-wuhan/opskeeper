@@ -18,7 +18,7 @@
 - [x] A.4 RCA / flow：RCA（`biz/alert/investigator`）两处模型调用各盖事件 id 与自己的角色；**flow 只盖角色、不盖事件**——`GenerateGraph` 是设计时工作，llm 节点的 `RunContext.Trigger` 是自由 map，从里面认事件 id 属于从内容猜测
 - [x] A.5 `source` 改为每次调用按 context 上的 agent role 推导（装饰器内）。**flow 的调用仍记为 chat**：`source` 列有 CHECK 约束且按批写入，越界值会让整批 INSERT 失败；正确标注需要给约束加值（迁移），并入 A.7
 - [x] A.6 修正 `basetool/usage_identity.go` 文件头注释：逐条对应实际接线，写明 chat 那条"已盖章但尚未进账本，由 B 承接"，并新增 flow 一条与"盖章必须是窄盖章"的约束
-- [ ] A.7 加一条守卫：账本里 `source` 的取值词表集中声明，新增调用方必须登记（防止再次出现错标）。**进度**：守卫已加（装饰器产出的每个值都在 `model/aiops` 词表内；词表与列的 CHECK 约束对着真实表互核；loop 的 phase 名单由 loop 包遍历真实 phase、经真实装饰器核对）。**未做**：给约束加 `flow` 值以正确标注 flow 来源——需要一次迁移
+- [x] A.7 加一条守卫：账本里 `source` 的取值词表集中声明，新增调用方必须登记（防止再次出现错标）。**进度**：守卫已加（装饰器产出的每个值都在 `model/aiops` 词表内；词表与列的 CHECK 约束对着真实表互核；loop 的 phase 名单由 loop 包遍历真实 phase、经真实装饰器核对）。**flow 值已落地（2026-12-24）**：词表与 CHECK 约束加 `flow`；既有表经 drop+recreate 迁移幂等加宽（AutoMigrate 不改已有表的 CHECK，照 iam 的 chk_users_role 先例）；`sourceFor` 认 `flow_` 前缀（flow_generate / flow_llm_node），`workflow_ordinator` 这类只是包含 flow 的角色不误判；守卫测试三处同步（`TestLedgerSourceFollowsTheCallersAgentRole` / `TestLedgerUnmappedAgentRoleKeepsTheDecoratorsDefault` / 新增 `TestLedgerFlowRolesAreFiledUnderFlow`）
 
 ## B. chat 主路径接入账本
 
@@ -58,5 +58,5 @@ design 先回答 proposal 里的三个问题，再拆任务。下列是已确定
 
 ## 收尾
 
-- [ ] D.1 ai-observability 的任务清单里标注 4.3–4.5 已合并（#172），并注明 `Allow` 的挂载由本 change 承接
+- [x] D.1 ai-observability 的任务清单里标注 4.3–4.5 已合并（#172），并注明 `Allow` 的挂载由本 change 承接（4.5 行已更新：挂载由 C 组落地，#203）
 - [ ] D.2 在生产开关打开、运行一个完整周期后，核对账本里 `unattributed` 行的占比（这是"哪个调用方忘了盖章"的度量，现有注释已把它定为指标）

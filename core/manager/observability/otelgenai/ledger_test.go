@@ -438,12 +438,12 @@ func TestLedgerSourceFollowsTheCallersAgentRole(t *testing.T) {
 		{"the alert investigator's extractor", "investigator_report_extractor", "investigator"},
 		{"a loop phase", "detected", "loop"},
 		{"another loop phase", "postmortem", "loop"},
-		// Unstamped and unmapped roles keep the decorator's default. For a
-		// flow node that default is wrong — the column cannot say "flow" —
-		// and the test below records that as a known gap rather than
-		// pretending it is right.
+		// Unstamped and unmapped roles keep the decorator's default. Flow
+		// nodes used to be the gap here (A.5 filed them as chat rather than
+		// break the batch); A.7 widened the constraint and taught sourceFor
+		// the flow_ prefix, so they are now filed correctly.
 		{"an unstamped call keeps the default", "", "chat"},
-		{"a flow node keeps the default (known gap)", "flow_llm_node", "chat"},
+		{"a flow node is filed under flow (A.7)", "flow_llm_node", "flow"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -463,22 +463,21 @@ func TestLedgerSourceFollowsTheCallersAgentRole(t *testing.T) {
 }
 
 // TestLedgerUnmappedAgentRoleKeepsTheDecoratorsDefault: a role the
-// mapping does not know — a chat persona, a flow node — is written with
-// the source the decorator was built with.
+// mapping does not know — a chat persona, a caller this build has not
+// met — is written with the source the decorator was built with.
 //
 // This is the intended behaviour and it is also a known gap, recorded
 // here so it is not mistaken for completeness. ai_usage_records.source is
-// CHECK-constrained to chat / investigator / loop / higress, and the rows
-// go in by batch: one row with a value outside that list fails its whole
-// INSERT, and the ledger silently under-reports by every row in the batch.
-// A label meaning "unknown" would cost more than the mislabel. So a flow
-// call is currently filed as chat — wrong, but wrong in the way that loses
-// no usage. Filing it correctly needs a value added to the constraint,
-// which is a migration, and is tracked in the ai-usage-identity change
-// (task A.7) rather than done here.
+// CHECK-constrained to chat / investigator / loop / higress / flow, and
+// the rows go in by batch: one row with a value outside that list fails
+// its whole INSERT, and the ledger silently under-reports by every row in
+// the batch. A label meaning "unknown" would cost more than the mislabel.
+// (A flow call used to be this gap's example; A.7 widened the constraint
+// and taught sourceFor the flow_ prefix, so flow is now filed correctly
+// and the example here is the generic one.)
 func TestLedgerUnmappedAgentRoleKeepsTheDecoratorsDefault(t *testing.T) {
 	_ = withRecorder(t)
-	for _, role := range []string{"flow_llm_node", "flow_generate", "incident-investigator", "some-future-caller"} {
+	for _, role := range []string{"incident-investigator", "some-future-caller"} {
 		spy := &sinkSpy{}
 		client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "chat")
 
@@ -503,6 +502,7 @@ func TestLedgerSourceIsAlwaysAValueTheColumnAccepts(t *testing.T) {
 	allowed := map[string]bool{
 		model.UsageSourceChat: true, model.UsageSourceInvestigator: true,
 		model.UsageSourceLoop: true, model.UsageSourceHigress: true,
+		model.UsageSourceFlow: true,
 	}
 	for _, role := range roles {
 		spy := &sinkSpy{}
@@ -532,5 +532,22 @@ func TestLedgerLoopPhaseRolesAreFiledUnderLoop(t *testing.T) {
 		if got := sourceFor(role, ledgerSourceChat); got != model.UsageSourceLoop {
 			t.Errorf("sourceFor(%q) = %q, want %q", role, got, model.UsageSourceLoop)
 		}
+	}
+}
+
+// TestLedgerFlowRolesAreFiledUnderFlow: the flow designer's two seams
+// (flow_generate, flow_llm_node) carry a flow_ prefix and land on the
+// flow source — A.5 filed them as chat rather than break the batch, and
+// A.7 widened the constraint to retire that mislabel.
+func TestLedgerFlowRolesAreFiledUnderFlow(t *testing.T) {
+	for _, role := range []string{"flow_generate", "flow_llm_node", "flow_something_future"} {
+		if got := sourceFor(role, ledgerSourceChat); got != model.UsageSourceFlow {
+			t.Errorf("sourceFor(%q) = %q, want flow", role, got)
+		}
+	}
+	// A role that merely contains "flow" without the prefix is not the
+	// flow designer's: prefix, not substring.
+	if got := sourceFor("workflow_ordinator", ledgerSourceChat); got != ledgerSourceChat {
+		t.Errorf("sourceFor(\"workflow_ordinator\") = %q, want the fallback — the match is a flow_ prefix, not a substring", got)
 	}
 }
