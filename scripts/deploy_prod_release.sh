@@ -65,12 +65,12 @@ cp -f "$WORK/$SHAFILE" "$IMAGES_DIR/$SHAFILE"
 # --- 2. extract and load the two application images ------------------------
 log "extracting images from $TARBALL"
 tar -xJf "$WORK/$TARBALL" -C "$WORK" \
-  "${PKG}/images/opskeeper.tar" \
-  "${PKG}/images/opskeeper-web.tar"
+  "${PKG}/images/opskeeper.tar.gz" \
+  "${PKG}/images/opskeeper-web.tar.gz"
 log "docker load $OPS_IMAGE"
-docker load -i "$WORK/${PKG}/images/opskeeper.tar" >/dev/null
+docker load -i "$WORK/${PKG}/images/opskeeper.tar.gz" >/dev/null
 log "docker load $WEB_IMAGE"
-docker load -i "$WORK/${PKG}/images/opskeeper-web.tar" >/dev/null
+docker load -i "$WORK/${PKG}/images/opskeeper-web.tar.gz" >/dev/null
 docker image inspect "$OPS_IMAGE" >/dev/null || die "loaded image missing: $OPS_IMAGE"
 docker image inspect "$WEB_IMAGE" >/dev/null || die "loaded image missing: $WEB_IMAGE"
 

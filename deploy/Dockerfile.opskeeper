@@ -177,11 +177,6 @@ RUN CGO_ENABLED=1 GOOS=linux GOARCH="${TARGETARCH:-$(dpkg --print-architecture)}
     go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /out/opskeeper ./cmd/opskeeper
-RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
-    go build -trimpath \
-    -ldflags="-s -w" \
-    -o /out/pool-fixture ./cmd/pool-fixture
-
 # ---------- Stage 2: runtime ----------
 # debian:bookworm-slim so the cgo binary's glibc + libstdc++ + libgomp
 # deps resolve at runtime (alpine's musl would need a separate
@@ -265,7 +260,6 @@ RUN set -eux; \
 ENV ONNX_PATH=/usr/lib/libonnxruntime.so
 
 COPY --from=builder /out/opskeeper /opskeeper
-COPY --from=builder /out/pool-fixture /pool-fixture
 COPY --from=builder /app/scripts /src/scripts
 COPY --from=builder /app/deploy/repair-preview /src/deploy/repair-preview
 COPY --from=builder /app/plugins/opskeeper-teamharness /src/plugins/opskeeper-teamharness

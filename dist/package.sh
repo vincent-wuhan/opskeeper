@@ -217,23 +217,33 @@ else
 fi
 
 # --- docker image tars ------------------------------------------------------
+# docker save writes layer tars UNCOMPRESSED, so a plain `-o file.tar` bloats
+# the release package by ~2.5x (the same layers docker pull ships gzipped).
+# Saving to stdout and piping through `gzip -1` keeps the on-package size at
+# registry-transfer scale; `docker load -i` auto-detects gzip, so every
+# consumer (install.sh / upgrade.sh / deploy_prod_release.sh) needs no change.
+# -1 over -9: the dominant payload is already-compressed Go binaries, where
+# -9 spends minutes for ~1%; -1 finishes in seconds.
+save_gz() {
+    local image="$1" dst="$2"
+    if ! docker image inspect "${image}" >/dev/null 2>&1; then
+        die "docker image ${image} not found; run 'make docker-build' first"
+    fi
+    docker save "${image}" | gzip -1 > "${dst}" &
+    GZIP_PIDS+=($!)
+}
+
 IMAGE_REF="opskeeper:${VERSION}"
-log "saving docker image ${IMAGE_REF} -> images/opskeeper.tar"
-if ! docker image inspect "${IMAGE_REF}" >/dev/null 2>&1; then
-    die "docker image ${IMAGE_REF} not found; run 'make docker-build' first"
-fi
-docker save "${IMAGE_REF}" -o "${STAGE_DIR}/images/opskeeper.tar"
+log "saving docker image ${IMAGE_REF} -> images/opskeeper.tar.gz"
+save_gz "${IMAGE_REF}" "${STAGE_DIR}/images/opskeeper.tar.gz"
 
 # Frontier broker is upstream singchia/frontier (ADR-007). Docker Hub
 # pull is unreliable in some networks, so we build it locally (see
 # Makefile target `docker-build-broker`) and ship the image tar.
 FRONTIER_VERSION="${FRONTIER_VERSION:-v1.2.5}"
 FRONTIER_REF="singchia/frontier:${FRONTIER_VERSION}"
-log "saving docker image ${FRONTIER_REF} -> images/frontier.tar"
-if ! docker image inspect "${FRONTIER_REF}" >/dev/null 2>&1; then
-    die "docker image ${FRONTIER_REF} not found; run 'make docker-build-broker' first"
-fi
-docker save "${FRONTIER_REF}" -o "${STAGE_DIR}/images/frontier.tar"
+log "saving docker image ${FRONTIER_REF} -> images/frontier.tar.gz"
+save_gz "${FRONTIER_REF}" "${STAGE_DIR}/images/frontier.tar.gz"
 
 # --- raw manager + frontier binaries (for systemd mode) ---------------------
 # install-systemd.sh installs these to /usr/local/bin/ when --mode=systemd.
@@ -404,11 +414,17 @@ fi
 # image; nginx.conf and TLS certs are bind-mounted by docker-compose at
 # runtime so operators can edit them without rebuilding.
 WEB_REF="opskeeper-web:${VERSION}"
-log "saving docker image ${WEB_REF} -> images/opskeeper-web.tar"
-if ! docker image inspect "${WEB_REF}" >/dev/null 2>&1; then
-    die "docker image ${WEB_REF} not found; run 'make docker-build-web' first"
+log "saving docker image ${WEB_REF} -> images/opskeeper-web.tar.gz"
+save_gz "${WEB_REF}" "${STAGE_DIR}/images/opskeeper-web.tar.gz"
+# The three saves run in background; wait for all of them so a failed save
+# surfaces here rather than as a truncated tar discovered at load time.
+GZIP_FAIL=0
+for pid in "${GZIP_PIDS[@]:-}"; do
+    wait "${pid}" || GZIP_FAIL=1
+done
+if [ "${GZIP_FAIL}" -ne 0 ]; then
+    die "one or more docker save|gzip pipelines failed"
 fi
-docker save "${WEB_REF}" -o "${STAGE_DIR}/images/opskeeper-web.tar"
 
 # --- edge binaries -----------------------------------------------------------
 # Edges are amd64-only in our deployments (the user's directive), so we ship a
