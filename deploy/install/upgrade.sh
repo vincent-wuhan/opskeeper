@@ -270,23 +270,23 @@ fi
 
 # Load new opskeeper (manager) and frontier (broker) images. Both ship in the
 # tarball (ADR-007); upstream Docker Hub pull is not relied upon.
-if [[ -f "$SCRIPT_DIR/images/opskeeper.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/opskeeper.tar.gz" ]]; then
     log_info "loading opskeeper:${NEW_VERSION} image"
-    docker load -i "$SCRIPT_DIR/images/opskeeper.tar"
+    docker load -i "$SCRIPT_DIR/images/opskeeper.tar.gz"
 else
-    log_warn "images/opskeeper.tar not found; assuming opskeeper:${NEW_VERSION} already present"
+    log_warn "images/opskeeper.tar.gz not found; assuming opskeeper:${NEW_VERSION} already present"
 fi
-if [[ -f "$SCRIPT_DIR/images/frontier.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/frontier.tar.gz" ]]; then
     log_info "loading frontier broker image"
-    docker load -i "$SCRIPT_DIR/images/frontier.tar"
+    docker load -i "$SCRIPT_DIR/images/frontier.tar.gz"
 else
-    log_warn "images/frontier.tar not found; assuming frontier image already present"
+    log_warn "images/frontier.tar.gz not found; assuming frontier image already present"
 fi
-if [[ -f "$SCRIPT_DIR/images/opskeeper-web.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/opskeeper-web.tar.gz" ]]; then
     log_info "loading opskeeper-web (frontend + nginx) image"
-    docker load -i "$SCRIPT_DIR/images/opskeeper-web.tar"
+    docker load -i "$SCRIPT_DIR/images/opskeeper-web.tar.gz"
 else
-    log_warn "images/opskeeper-web.tar not found; assuming opskeeper-web image already present"
+    log_warn "images/opskeeper-web.tar.gz not found; assuming opskeeper-web image already present"
 fi
 docker image inspect "opskeeper:${NEW_VERSION}" >/dev/null 2>&1 || {
     log_error "opskeeper:${NEW_VERSION} not present after docker load"

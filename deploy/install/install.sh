@@ -533,23 +533,23 @@ fi
 # Both opskeeper (manager) and frontier (broker) images ship in the tarball.
 # Docker Hub pull is unreliable in some networks, so installers should not
 # depend on it. ADR-007 explains the upstream-frontier-shipped-locally choice.
-if [[ -f "$SCRIPT_DIR/images/opskeeper.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/opskeeper.tar.gz" ]]; then
     log_info "loading opskeeper image (docker load)"
-    docker load -i "$SCRIPT_DIR/images/opskeeper.tar"
+    docker load -i "$SCRIPT_DIR/images/opskeeper.tar.gz"
 else
-    log_warn "images/opskeeper.tar not found; assuming image already present"
+    log_warn "images/opskeeper.tar.gz not found; assuming image already present"
 fi
-if [[ -f "$SCRIPT_DIR/images/frontier.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/frontier.tar.gz" ]]; then
     log_info "loading frontier broker image (docker load)"
-    docker load -i "$SCRIPT_DIR/images/frontier.tar"
+    docker load -i "$SCRIPT_DIR/images/frontier.tar.gz"
 else
-    log_warn "images/frontier.tar not found; assuming image already present"
+    log_warn "images/frontier.tar.gz not found; assuming image already present"
 fi
-if [[ -f "$SCRIPT_DIR/images/opskeeper-web.tar" ]]; then
+if [[ -f "$SCRIPT_DIR/images/opskeeper-web.tar.gz" ]]; then
     log_info "loading opskeeper-web (frontend + nginx) image (docker load)"
-    docker load -i "$SCRIPT_DIR/images/opskeeper-web.tar"
+    docker load -i "$SCRIPT_DIR/images/opskeeper-web.tar.gz"
 else
-    log_warn "images/opskeeper-web.tar not found; assuming opskeeper-web image already present"
+    log_warn "images/opskeeper-web.tar.gz not found; assuming opskeeper-web image already present"
 fi
 
 # Resolve VERSION from VERSION file or .env.example (fallback)
