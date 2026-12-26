@@ -39,7 +39,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 | ai-observability | 17 / 16 | 12-07–12-11 账本核心/观测面/成本/预算已合并（#162/#168/#171/#172）；12-26 3.2 route_id + attempt 尝试链（loop 重试环盖 route/attempt，otelgenai 读 ctx）；余 4.6–4.7、5.x、6.x、7.x、8.x |
 | runtime-management-gap | 15 / 26 | #185：任务工作区、有界磁盘扫描、集中式凭据脱敏；4.5 sanitizer 已有首个生产调用方（#208） |
 | team-memory-and-collaboration | 9 / 5 | #181：最近使用 Agent 本地记录 |
-| opskeeper-paperclip-feasibility | 18 / 9 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选；**12-25 插件已在生产 Paperclip 装通**（3.12 勾，见 tasks 12-26 注记） |
+| opskeeper-paperclip-feasibility | 19 / 8 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选；**12-25 插件已在生产 Paperclip 装通**（3.12 勾，见 tasks 12-26 注记） |
 | adapter-host-slice-s0 | 35 / 3 | 剩余为随首个真实候选包落地的延后项 |
 | ops-daily-brief | 14 / 1 | 仅余 6.2 双主题双语走查 |
 | notifier-kernel-first-slice | 28 / 1 | 唯一剩余为 Non-Goal 占位 |
@@ -47,7 +47,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 | plugin-architecture-recovery-plan | 28 / 49 | 总装镜像型：未勾项大量镜像上述 change 的剩余任务 |
 
 - **账本开关生产已打开（12-26 更正）**：生产运行 `v2026.12.24`（含账本代码），`agent/ai_usage_ledger_enabled=true` 已生效（启动日志 "usage ledger capture armed"），`ai_usage_records`/`ai_budgets`/`runtimemgmt_pig_events` 表已建。尚无真实 chat 用量（计数 0），D.2 占比核对待有真实使用后进行
-- **Paperclip 生产集成（12-25/26）**：官方镜像 `ghcr.io/paperclipai/paperclip:latest` 部署于同机 `/opt/paperclip`，**business.yueming.xin** 公网入口（LE 证书自动续期）；opskeeper-sync 插件（fork 0.1.0）已安装并每分钟同步 incident 镜像（`plugin_job_runs` 全 succeeded）。OpsKeeper 侧配套：`OPSKEEPER_PUBLIC_URL` 已设（缺失时 paperclip 只读端点 fail-closed 不注册）。runbook 与 token 轮换流程待补（3.13）
+- **Paperclip 生产集成（12-25/26）**：官方镜像 `ghcr.io/paperclipai/paperclip:latest` 部署于同机 `/opt/paperclip`，**business.yueming.xin** 公网入口（LE 证书自动续期）；opskeeper-sync 插件（fork 0.1.0）已安装并每分钟同步 incident 镜像（`plugin_job_runs` 全 succeeded）。OpsKeeper 侧配套：`OPSKEEPER_PUBLIC_URL` 已设（缺失时 paperclip 只读端点 fail-closed 不注册）。runbook 已入库（`deploy/paperclip-integration-runbook.md`，3.13 12-26 勾）
 
 ## 数据口径备注
 
