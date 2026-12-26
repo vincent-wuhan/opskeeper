@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/floor/prom"
 )
 
 // Health states (D5). Exported so the handler, the store anchor and the
@@ -393,6 +394,11 @@ func observeProviderHealth(
 		acc.add(row)
 	}
 	state := classifyHealth(acc)
+	// In-memory projection of the classification (ai-observability D8 /
+	// task 8.1): the ai_provider_health gauge follows every read that
+	// classified a provider — the health view is computed on demand, so
+	// this is where the state is known.
+	prom.SetAIProviderHealth(providerID, state)
 	ph := &ProviderHealth{
 		ProviderID: providerID,
 		State:      state,

@@ -334,6 +334,11 @@ func RegisterManagerMetrics(reg *prometheus.Registry, log *slog.Logger) {
 	InvestigatorInflight = registerOrExistingGauge(registerer, investigatorInflight, log, "opskeeper_investigator_inflight")
 	InvestigatorDuration = registerOrExistingHistogramVec(registerer, investigatorDuration, log)
 
+	// AI usage ledger projection (ai-observability D8 / task 8.1): the
+	// ai_usage_tokens_total / ai_request_duration_seconds /
+	// ai_provider_health families, label-whitelisted in ai_metrics.go.
+	registerAIMetrics(registerer, log)
+
 	// Go runtime + process collectors give us goroutines / heap / GC / fd
 	// for free. Idempotent — ignore AlreadyRegisteredError so a second
 	// RegisterManagerMetrics call (test setup, embedded mode) doesn't panic.
