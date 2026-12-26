@@ -18,35 +18,36 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 | [tech/current-architecture.md](./tech/current-architecture.md) | As-is 架构：12 模块依赖图（实测）、边界双闸门、AI 三条诊断链路、审批审计、AI 用量账本与可观测、feature flags |
 | [domain/domain-glossary.md](./domain/domain-glossary.md) | 全系统业务词汇（24 条，含代码名对照） |
 
-## 进度真相（interview 确认，2026-12-04；状态刷新 2026-12-24）
+## 进度真相（interview 确认，2026-12-04；状态刷新 2026-12-26）
 
 - 基建五阶段（A–E）加权 **97.75% 认可**（四阶段交付尺 99.5%）；`docs/opskeeper2-architecture.md` §六 已于 **2026-12-21 按 11 月三个 release 回核（PR #178，`c8558167`）**，文档债 #1 已完成
 - **openspec 是产品级 backlog**：在途 change 全部需要、无一废弃（interview 确认）；archive 已恢复
 - **已合并 main**：ai-session-audit + mcp-eval-tools + per-role-model-routing 三线经 **PR #159** squash 合并（`213dd9a6`，2026-12-04）。合并前 CI 迭代出 5 类闸门问题并全部修复（详见 PR 评审记录）
-- **最新发布 tag**：`v2026.11.2`（2026-11-30，`c1978e01`）。12 月合并的 PR 尚未打 release
+- **最新发布 tag**：`v2026.12.24`（2026-12-25 发布，tag 打在 `514c9ef1`，backend `c2545a99`，TeamHarness 1.0.76）。**已部署生产**（8.130.126.29）且 **tag→阿里云 CD 全自动已跑通**（#212/#214：Release job 之后 deploy job 经 SSH 推送生产，sha256 校验 → docker load → compose 切换 → 健康门，失败自动回滚 compose 备份；`scripts/deploy_prod_release.sh`）
 
-### main 状态（2026-12-24，HEAD `a80f8837`）
+### main 状态（2026-12-26，HEAD `cfb6f7ca`）
 
-- 12-05 以来 main 新增 37 个提交（PR #173–#210）；工作区干净，仅未跟踪 `wayfinder/`
+- 12-24 以来 main 新增 6 个提交（PR #211–#215）；v2026.12.24 tag 之后仅 #215 一个提交（发布包镜像层 gzip 414MB→~200MB + 移除镜像内 pool-fixture，纯发布脚本无业务代码）——下次发版只需重钉发布元数据
 - **已归档**（12 月新增）：ai-session-audit（12-17，#176）、notifier-builtin-kernel-migration、marketplace-imbridge-fail-closed（12-21，#180）
-- **已合并待归档**（任务全勾、change 目录仍在）：open-webui-adopt-quick、open-webui-adopt-governance、context-compaction
+- **open-webui 三提案（12-26 更正）**：open-webui-adopt-quick / -governance / context-compaction 只有 proposal（无 tasks/specs delta），实现已随 PR #164/#165/#166 合并；`.openspec.yaml` 已加 `skip_specs: true`（validate 归零）。按 12-04 interview「在途 change 全部需要」，三者保留在 changes/ 作为 proposal 级 backlog（二期 LLM 摘要、治理缺口落地仍在提案里）
 - **进行中 change**（tasks.md 勾选统计）：
 
 | change | 完成/待办 | 近期进展 |
 |---|---|---|
-| ai-usage-identity | 16 / 1 | 12-16 A 组（#174）；12-24 B 组 chat 进账本（#189）、C 组预算拦截挂载（#203）、A.7/D.1 落账来源（#204）；账本开关 UI（#210） |
-| pig-runtime-adapter | 31 / 13 | 12-22 重新规划（#182）；切片 A 对齐 PiG v0.4.0 RPC（#183）、切片 B 工具调用经 Manager 网关治理（#187）；事件流 6.2（#206）、终态净化（#208） |
+| ai-usage-identity | 16 / 1 | 12-16 A 组（#174）；12-24 B 组 chat 进账本（#189）、C 组预算拦截挂载（#203）、A.7/D.1 落账来源（#204）；账本开关 UI（#210）；仅剩 D.2 |
+| pig-runtime-adapter | 31 / 13 | 12-22 重新规划（#182）；切片 A 对齐 PiG v0.4.0 RPC（#183）、切片 B 工具调用经 Manager 网关治理（#187）；事件流 6.2（#206）、终态净化（#208）；Phase 2「待真 key 验收」（7.5） |
 | ai-observability | 16 / 17 | 12-07–12-11 账本核心/观测面/成本/预算已合并（#162/#168/#171/#172）；余 3.2、4.6–4.7、5.x、6.x、7.x、8.x |
-| runtime-management-gap | 15 / 26 | #185：任务工作区、有界磁盘扫描、集中式凭据脱敏 |
+| runtime-management-gap | 15 / 26 | #185：任务工作区、有界磁盘扫描、集中式凭据脱敏；4.5 sanitizer 已有首个生产调用方（#208） |
 | team-memory-and-collaboration | 9 / 14 | #181：最近使用 Agent 本地记录 |
-| opskeeper-paperclip-feasibility | 17 / 10 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选 |
-| adapter-host-slice-s0 | 35 / 3 | — |
-| ops-daily-brief | 14 / 1 | — |
-| notifier-kernel-first-slice | 28 / 1 | — |
-| plugin-architecture-security-review | 9 / 4 | — |
-| plugin-architecture-recovery-plan | 28 / 49 | — |
+| opskeeper-paperclip-feasibility | 18 / 9 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选；**12-25 插件已在生产 Paperclip 装通**（3.12 勾，见 tasks 12-26 注记） |
+| adapter-host-slice-s0 | 35 / 3 | 剩余为随首个真实候选包落地的延后项 |
+| ops-daily-brief | 14 / 1 | 仅余 6.2 双主题双语走查 |
+| notifier-kernel-first-slice | 28 / 1 | 唯一剩余为 Non-Goal 占位 |
+| plugin-architecture-security-review | 9 / 4 | S-1/S-2/S-3 三个 S 级待处置（正式版前门禁） |
+| plugin-architecture-recovery-plan | 28 / 49 | 总装镜像型：未勾项大量镜像上述 change 的剩余任务 |
 
-- **账本开关未在生产打开**：`agent/ai_usage_ledger_enabled` 启动时读取一次（开/关都需重启）；生产镜像（`v2026.11.30-patrol-certonly-amd64`，11-30 构建）早于账本代码，开开关前必须先发含账本代码的版本（#210 实测）
+- **账本开关生产已打开（12-26 更正）**：生产运行 `v2026.12.24`（含账本代码），`agent/ai_usage_ledger_enabled=true` 已生效（启动日志 "usage ledger capture armed"），`ai_usage_records`/`ai_budgets`/`runtimemgmt_pig_events` 表已建。尚无真实 chat 用量（计数 0），D.2 占比核对待有真实使用后进行
+- **Paperclip 生产集成（12-25/26）**：官方镜像 `ghcr.io/paperclipai/paperclip:latest` 部署于同机 `/opt/paperclip`，**business.yueming.xin** 公网入口（LE 证书自动续期）；opskeeper-sync 插件（fork 0.1.0）已安装并每分钟同步 incident 镜像（`plugin_job_runs` 全 succeeded）。OpsKeeper 侧配套：`OPSKEEPER_PUBLIC_URL` 已设（缺失时 paperclip 只读端点 fail-closed 不注册）。runbook 与 token 轮换流程待补（3.13）
 
 ## 数据口径备注
 
