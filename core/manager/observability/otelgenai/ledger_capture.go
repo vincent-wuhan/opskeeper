@@ -99,6 +99,7 @@ func isLoopPhaseRole(role string) bool { return loopPhaseRoles[role] }
 // decided by the time the row is built — nothing here is looked up.
 type ledgerAttempt struct {
 	routeID        string
+	attempt        int
 	spanID         trace.SpanID
 	provider       string
 	modelRequested string
@@ -147,7 +148,7 @@ func (a ledgerAttempt) source(ctx context.Context, fallback string) string {
 func (a ledgerAttempt) toRecord(ctx context.Context, source string) *LedgerRecord {
 	rec := &LedgerRecord{
 		RouteID:        a.routeID,
-		Attempt:        0,
+		Attempt:        a.attempt,
 		Source:         source,
 		SessionID:      LedgerSessionUnattributed,
 		ProviderID:     a.provider,

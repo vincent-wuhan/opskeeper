@@ -41,6 +41,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
@@ -688,5 +689,62 @@ func TestSchemaValidate_AllTypes(t *testing.T) {
 	intMismatch := `{"s":"x","n":1,"i":3.5,"b":true,"arr":["a"],"obj":{},"nilv":null}`
 	if err := sch.validate(json.RawMessage(intMismatch)); err == nil {
 		t.Errorf("non-integer accepted as integer; want validation error")
+	}
+}
+
+// attemptProbeLLM records the route identity the caller stamps on the call
+// context. The retry loop in Call is the only party that knows "this is a
+// retry" (ai-observability D5, task 3.2), so the test asks the fake — the
+// boundary the ledger decorator sits at — what the caller actually handed it.
+type attemptProbeLLM struct {
+	mu       sync.Mutex
+	attempts []domain.UsageRoute
+}
+
+var _ pigmodel.Completer = (*attemptProbeLLM)(nil)
+
+func (p *attemptProbeLLM) Complete(ctx context.Context, _ pigmodel.Request) (*pigai.AssistantMessage, error) {
+	p.mu.Lock()
+	p.attempts = append(p.attempts, domain.UsageRouteFromContext(ctx))
+	n := len(p.attempts)
+	p.mu.Unlock()
+	if n == 1 {
+		return nil, errors.New("network: connection refused")
+	}
+	reply := pigmodel.AssistantTurn(validJSONFor("investigated", "high", []string{"noop"}))
+	return &reply, nil
+}
+
+// TestCall_RetryStampsOneRouteAndOneBasedAttempts — a transient failure on
+// the first try and a success on the retry must reach the model client as
+// the same route id with attempt 1 then 2. That is the contract the ledger
+// decorator copies onto the row so the failover rate can be aggregated and
+// the attempt chain (1..n) can be reconciled.
+func TestCall_RetryStampsOneRouteAndOneBasedAttempts(t *testing.T) {
+	t.Parallel()
+	probe := &attemptProbeLLM{}
+	caller := NewLLMCaller(probe, WithLogger(silentLogger()))
+
+	if _, err := caller.Call(context.Background(), CallInput{
+		Phase:        PhaseInvestigated,
+		Prompt:       "probe prompt",
+		OutputSchema: standardTestSchema,
+		MaxRetries:   1,
+		TimeoutMs:    1000,
+	}); err != nil {
+		t.Fatalf("Call returned err = %v, want nil after one retry", err)
+	}
+	if len(probe.attempts) != 2 {
+		t.Fatalf("model calls = %d, want 2 (first try + one retry)", len(probe.attempts))
+	}
+	first, second := probe.attempts[0], probe.attempts[1]
+	if first.RouteID == "" {
+		t.Fatal("first attempt carries no route id; the ledger cannot chain the retry")
+	}
+	if first.RouteID != second.RouteID {
+		t.Errorf("route ids differ across attempts: %q vs %q", first.RouteID, second.RouteID)
+	}
+	if first.Attempt != 1 || second.Attempt != 2 {
+		t.Errorf("attempt ordinals = %d, %d; want 1, 2", first.Attempt, second.Attempt)
 	}
 }

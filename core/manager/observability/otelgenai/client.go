@@ -23,6 +23,8 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
+
+	"github.com/vincent-wuhan/opskeeper/core/domain"
 )
 
 const tracerName = "opskeeper.otelgenai"
@@ -125,16 +127,21 @@ func (c *Client) Complete(ctx context.Context, req pigmodel.Request) (*pigai.Ass
 	)
 	defer span.End()
 
-	// One route id per logical request, minted where the span is. The
-	// registry behind `inner` does not fail over between providers inside
-	// a single Complete — a retry re-enters this method with a fresh ctx
-	// and a fresh span — so the honest unit a decorator can see is "one
-	// Complete call", and that is what RouteID identifies here. When the
-	// routing layer grows an in-call failover (tasks 3.2) it will own
-	// the id and pass it down; until then a caller that wants to tie its
-	// own retries together puts a TraceID on ctx and the rows line up by
-	// trace, which is the same guarantee at one level up.
+	// One route id per logical request. The retry loop is the party that
+	// knows "this is a retry" (task 3.2): it mints a route id once and
+	// stamps it (with the 1-based attempt ordinal) on ctx via
+	// domain.WithUsageRoute / WithUsageAttempt. When no route is stamped —
+	// the single-attempt case — fall back to minting one from this span's
+	// trace: the trace is shared by a caller's retries when tracing is on,
+	// and when it is off the row gets a fresh uuid so it is self-consistent.
 	routeID := newRouteID(span.SpanContext())
+	attempt := 0
+	if r := domain.UsageRouteFromContext(ctx); !r.IsZero() {
+		if r.RouteID != "" {
+			routeID = r.RouteID
+		}
+		attempt = r.Attempt
+	}
 
 	// Key fingerprint, only when the ledger is on. req is the caller's
 	// copy by value, so wrapping Tune here cannot leak back; and with no
@@ -192,6 +199,7 @@ func (c *Client) Complete(ctx context.Context, req pigmodel.Request) (*pigai.Ass
 	}
 	c.captureLedger(ctx, ledgerAttempt{
 		routeID:        routeID,
+		attempt:        attempt,
 		spanID:         span.SpanContext().SpanID(),
 		provider:       string(provider),
 		modelRequested: string(req.Selection.Model),

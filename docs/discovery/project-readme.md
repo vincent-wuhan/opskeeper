@@ -36,7 +36,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 |---|---|---|
 | ai-usage-identity | 16 / 1 | 12-16 A 组（#174）；12-24 B 组 chat 进账本（#189）、C 组预算拦截挂载（#203）、A.7/D.1 落账来源（#204）；账本开关 UI（#210）；仅剩 D.2 |
 | pig-runtime-adapter | 31 / 13 | 12-22 重新规划（#182）；切片 A 对齐 PiG v0.4.0 RPC（#183）、切片 B 工具调用经 Manager 网关治理（#187）；事件流 6.2（#206）、终态净化（#208）；Phase 2「待真 key 验收」（7.5） |
-| ai-observability | 16 / 17 | 12-07–12-11 账本核心/观测面/成本/预算已合并（#162/#168/#171/#172）；余 3.2、4.6–4.7、5.x、6.x、7.x、8.x |
+| ai-observability | 17 / 16 | 12-07–12-11 账本核心/观测面/成本/预算已合并（#162/#168/#171/#172）；12-26 3.2 route_id + attempt 尝试链（loop 重试环盖 route/attempt，otelgenai 读 ctx）；余 4.6–4.7、5.x、6.x、7.x、8.x |
 | runtime-management-gap | 15 / 26 | #185：任务工作区、有界磁盘扫描、集中式凭据脱敏；4.5 sanitizer 已有首个生产调用方（#208） |
 | team-memory-and-collaboration | 9 / 5 | #181：最近使用 Agent 本地记录 |
 | opskeeper-paperclip-feasibility | 19 / 8 | #188：alert 域翻页读口 + 只读聚合端点；#179 按合并证据重新勾选；**12-25 插件已在生产 Paperclip 装通**（3.12 勾，见 tasks 12-26 注记） |
