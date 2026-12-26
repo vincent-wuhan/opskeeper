@@ -43,7 +43,7 @@ OpsKeeper 是一个可审计的多智能体事件响应运维平台：把告警�
 | adapter-host-slice-s0 | 35 / 3 | 剩余为随首个真实候选包落地的延后项 |
 | ops-daily-brief | 14 / 1 | 仅余 6.2 双主题双语走查 |
 | notifier-kernel-first-slice | 28 / 1 | 唯一剩余为 Non-Goal 占位 |
-| plugin-architecture-security-review | 9 / 4 | S-1/S-2/S-3 三个 S 级待处置（正式版前门禁） |
+| plugin-architecture-security-review | 12 / 1 | S-1/S-2/S-3 三个 S 级已在 v2026.11.1（#148）处置并补测试（4.1–4.3 12-26 补勾）；仅余 4.4 F 级排期 |
 | plugin-architecture-recovery-plan | 28 / 49 | 总装镜像型：未勾项大量镜像上述 change 的剩余任务 |
 
 - **账本开关生产已打开（12-26 更正）**：生产运行 `v2026.12.24`（含账本代码），`agent/ai_usage_ledger_enabled=true` 已生效（启动日志 "usage ledger capture armed"），`ai_usage_records`/`ai_budgets`/`runtimemgmt_pig_events` 表已建。尚无真实 chat 用量（计数 0），D.2 占比核对待有真实使用后进行

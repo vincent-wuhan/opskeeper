@@ -22,7 +22,11 @@
 
 ## 4. 后续（不在本 change 内，登记给正式版与后续版本）
 
-- [ ] 4.1 正式版前处置 S-1（marketplace 生产默认 DevMode）
-- [ ] 4.2 正式版前处置 S-2（IM 会话以超管身份运行）
-- [ ] 4.3 正式版前处置 S-3（飞书明文事件无 verify_token 校验）
+- [x] 4.1 正式版前处置 S-1（marketplace 生产默认 DevMode）
+       Done in the v2026.11.1 security patch (`b78c4dbd`, PR #148): `marketplaceDevModeFromEnv` fails closed — only explicit `true`/`1` opens the bypass; unset/empty/garbage leaves the source allowlist and signature gate active. Tests `TestMarketplaceDevModeDefaultIsFalse` / `ExplicitTrue` / `GarbageIsFalse` (cmd/opskeeper/marketplace_devmode_test.go). Ticked 2026-12-26 on re-read of main.
+- [x] 4.2 正式版前处置 S-2（IM 会话以超管身份运行）
+       Done in the v2026.11.1 security patch (`b78c4dbd`, PR #148): `EnsureIMBridgeServiceUser` idempotently creates a dedicated IM bridge account (role user, not superuser, unloginable random password); startup disables the IM face if it fails; the adapter caller uses that account instead of user id 1. Tests `TestEnsureIMBridgeServiceUser_CreatesRestrictedAccount` / `_IsIdempotent` / `_PropagatesRepoError` (core/manager/iam/biz/user/usecase_imbridge_test.go) and `TestImbridgeCallerRoleIsUserNotAdmin` (cmd/opskeeper/imbridge_agent_wiring_test.go). Ticked 2026-12-26.
+- [x] 4.3 正式版前处置 S-3（飞书明文事件无 verify_token 校验）
+       Done in the v2026.11.1 security patch (`b78c4dbd`, PR #148): Feishu webhook events are refused outright when the app has no `encrypt_key` (401), and the signature check is unconditional once a key exists. Tests `TestVerifyEventSignature_Match` / `_Mismatch` / `_OrderIsLoadBearing` (core/manager/biz/imbridge/provider/feishu/verify_test.go). Ticked 2026-12-26.
 - [ ] 4.4 F 级缺口按报告各节的建议排期
+       Remaining: F-level gaps are not yet scheduled (F-1/F-3/F-11 suggested as two independent changes in the report §9).
