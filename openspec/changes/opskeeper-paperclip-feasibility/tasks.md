@@ -43,5 +43,6 @@
 - [ ] 3.11 Review plugin capabilities, secret handling, logs, UI trust boundary, and network egress.
 - [x] 3.12 Package and install the plugin in a self-hosted Paperclip environment.
        Done 2026-12-25 on the production self-hosted instance (`https://business.yueming.xin`, official image `ghcr.io/paperclipai/paperclip:latest`): dist bundle + dereferenced SDK copied to `/opt/paperclip/plugins/`, bind-mounted read-only, installed via `POST /api/plugins/install` (`isLocalPath: true`), worker activated with three tools + dashboard widget; one-minute sync job green since.
-- [ ] 3.13 Write an operator runbook covering configuration, sync recovery, approval errors, disable/rollback, and upstream upgrade.
+- [x] 3.13 Write an operator runbook covering configuration, sync recovery, approval errors, disable/rollback, and upstream upgrade.
+       Delivered 2026-12-26: `deploy/paperclip-integration-runbook.md` — topology, OpsKeeper + Paperclip configuration (including the fail-closed `OPSKEEPER_PUBLIC_URL` requirement and the `pcp_…` static-token rule), plugin instance config, verification checklist, from-scratch install, the five failure modes seen in production and their fixes, disable/rollback, upstream image upgrade, and the nginx single-file bind-mount inode caveat. §7 records that the approval bridge is not implemented (3.8 open) and that the mirror is GET-only — that section will need an update when 3.8 lands.
 - [ ] 3.14 Produce the final go/no-go implementation report with effort, risks, and recommended phase boundaries.
