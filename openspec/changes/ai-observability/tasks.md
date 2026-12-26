@@ -57,6 +57,7 @@
 
 - [x] 8.1 账本写入同步更新内存指标族（ai_usage_tokens_total / ai_request_duration_seconds / ai_provider_health），label 白名单控基数
       2026-12-26：`core/floor/prom/ai_metrics.go` 注册三族（`ai_usage_tokens_total{provider,model,source,consumer,status,direction}`、`ai_request_duration_seconds{provider,model,source,status}` 直方图、`ai_provider_health{provider,state}` 单状态 gauge——Set 前按 provider 清旧态）；`usagewriter.Config.Metrics` 回调在批次落库后逐行调用（`cmd/opskeeper/ledger_completer.go` 装配接 `prom.ObserveAIUsage`，model 取 ModelServed 回落 ModelRequested）；`service/aiops/provider_health.go` 在每次分类后 `prom.SetAIProviderHealth`。session_id/user_id/task_id 不进 label（D8）。测试：`ai_metrics_test.go` 3 条 + usagewriter `metrics_test.go` 2 条。
-- [ ] 8.2 Grafana 看板模板（供应商健康、用量成本、算力水位）
+- [x] 8.2 Grafana 看板模板（供应商健康、用量成本、算力水位）
+      2026-12-26：`ai-observability.json`（uid `opskeeper-ai-observability`）——用量与成本（tokens/cost 按 provider/source/direction、时长与请求）、供应商健康（`ai_provider_health` 状态、错误率、P95、按 provider/status 请求）、算力水位（DCGM `DCGM_FI_DEV_GPU_UTIL/FB_USED/GPU_TEMP/POWER_USAGE`，待 6.1 接 GPU collector）。落三处：deploy/grafana、deploy/install/grafana 的 provisioning/dashboards/json 与 `core/domains/biz/grafana/dashboards/`（内嵌、Grafana sync 推送）；dashboards_test 的 knownMetrics/ownedPrefixes 增 `ai_` 族。同时补 `ai_usage_cost_usd_total{provider,model,source,consumer,status}` 指标（reported 优先/computed 回退）供成本面板。
 - [ ] 8.3 账本保留窗口与降采样归档策略落地（依 Open Questions 结论）
 - [ ] 8.4 端到端验证：合成一次"GPU 节点退化 → 会话延迟/成本变化 → 告警与事件关联"的演示数据链路

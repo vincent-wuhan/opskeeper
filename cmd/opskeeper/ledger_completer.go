@@ -79,6 +79,14 @@ func newLedgerCompleter(
 			}
 			prom.ObserveAIUsage(r.ProviderID, model, r.Source, r.ConsumerKey, r.Status,
 				r.InputTokens, r.OutputTokens, r.TotalMs)
+			// Cost snapshot: reported preferred, computed fallback (D4).
+			cost := 0.0
+			if r.CostReportedUSD != nil {
+				cost = *r.CostReportedUSD
+			} else if r.CostComputedUSD != nil {
+				cost = *r.CostComputedUSD
+			}
+			prom.ObserveAICost(r.ProviderID, model, r.Source, r.ConsumerKey, r.Status, cost)
 		},
 	}, log.With(slog.String("comp", "usage-ledger")))
 	// Close is deferred by the caller that owns the process lifetime;
