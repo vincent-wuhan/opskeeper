@@ -13,9 +13,9 @@
 # 三份的实测价：
 #
 #   候选（第三份就是本文件）                     组内 import   跨组 import   切断的硬约束
-#   docs/manager-split.proposed 53 6 0 / 0
-#   docs/manager-split.constrained 62 4 0 / 0
-#   docs/manager-split.release-floor 46 20 0 / 0
+#   docs/manager-split.proposed 55 6 0 / 0
+#   docs/manager-split.constrained 64 4 0 / 0
+#   docs/manager-split.release-floor 48 20 0 / 0
 #
 # pig-runtime-adapter 6.2 事件流（PR 待开）：本文件跨组 19 → 20、constrained 组内 61 → 62。
 # 来源：pigruntime → runtimemgmt 既有缝（independent → core）上又多一条 import
