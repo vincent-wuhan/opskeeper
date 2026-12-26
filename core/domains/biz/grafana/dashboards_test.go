@@ -43,12 +43,16 @@ func TestEmbeddedDashboardJSONShape(t *testing.T) {
 		"loop_phase_total":                       {},
 		"loop_phase_duration_seconds":            {},
 		"loop_db_approved_decision_lookup_total": {},
+		// ai-observability 8.1/8.2: the AI ledger's in-memory projection.
+		"ai_usage_tokens_total":       {},
+		"ai_usage_cost_usd_total":     {},
+		"ai_request_duration_seconds": {},
 	}
 
 	// Only validate metric names that look like they're owned by this
 	// project (one of these prefixes). node_exporter / cadvisor /
 	// alertmanager / Prometheus internals all fall outside the check.
-	ownedPrefixes := []string{"agentteams_", "loop_", "opskeeper_", "opskeeper_"}
+	ownedPrefixes := []string{"agentteams_", "loop_", "opskeeper_", "opskeeper_", "ai_"}
 
 	seenUIDs := map[string]string{} // uid → filename
 	// Match any *_<total|seconds> candidate token, then we filter by

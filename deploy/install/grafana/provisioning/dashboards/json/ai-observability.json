@@ -1,0 +1,574 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "uid": "opskeeper-ai-observability",
+  "title": "AI Observability — usage, cost, provider health, compute",
+  "tags": [
+    "opskeeper",
+    "ai",
+    "observability",
+    "ledger"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "description": "AI 用量与成本（账本投影：ai_usage_tokens_total / ai_usage_cost_usd_total / ai_request_duration_seconds）、供应商健康（ai_provider_health）与算力水位（DCGM GPU 指标，待 6.1 接入）。对应 ai-observability 8.2。",
+  "panels": [
+    {
+      "type": "row",
+      "title": "用量与成本 (usage & cost)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Tokens (1h)",
+      "description": "Ledger-projected token segments over the last hour (ai_usage_tokens_total; ledger must be enabled).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum(increase(ai_usage_tokens_total[1h]))",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Cost USD (24h)",
+      "description": "Ledger cost snapshot (reported preferred, computed fallback) over the last 24h.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum(increase(ai_usage_cost_usd_total[24h]))",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Attempts (1h)",
+      "description": "Settled provider attempts observed by the ledger (ai_request_duration_seconds_count).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum(increase(ai_request_duration_seconds_count[1h]))",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Avg duration (1h)",
+      "description": "Mean wall-clock attempt duration, total_ms / attempts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum(increase(ai_request_duration_seconds_sum[1h])) / clamp_min(sum(increase(ai_request_duration_seconds_count[1h])), 1)",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Tokens by provider / direction",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (provider, direction) (rate(ai_usage_tokens_total[5m]))",
+          "legendFormat": "{{provider}} {{direction}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Cost by provider (USD/s)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (provider) (rate(ai_usage_cost_usd_total[5m]))",
+          "legendFormat": "{{provider}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Cost by source (USD/s)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (source) (rate(ai_usage_cost_usd_total[5m]))",
+          "legendFormat": "{{source}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by source / status",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (source, status) (rate(ai_request_duration_seconds_count[5m]))",
+          "legendFormat": "{{source}} {{status}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "供应商健康 (provider health)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Provider health state (1 = current)",
+      "description": "ai_provider_health: one state series reads 1 per provider (healthy | degraded | unreachable), written whenever the provider health view classifies it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "max by (provider, state) (ai_provider_health)",
+          "legendFormat": "{{provider}} {{state}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Error rate by provider",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (provider) (rate(ai_request_duration_seconds_count{status=\"error\"}[5m])) / clamp_min(sum by (provider) (rate(ai_request_duration_seconds_count[5m])), 1e-9)",
+          "legendFormat": "{{provider}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "P95 duration by provider",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(ai_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{provider}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by provider / status",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "sum by (provider, status) (rate(ai_request_duration_seconds_count[5m]))",
+          "legendFormat": "{{provider}} {{status}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "算力水位 (GPU compute) — 指标由 6.1 的 GPU collector（DCGM exporter）提供，未接入时无数据",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "GPU utilization (%)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "avg by (gpu, node) (DCGM_FI_DEV_GPU_UTIL)",
+          "legendFormat": "{{node}} gpu{{gpu}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GPU memory used (MiB)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "avg by (gpu, node) (DCGM_FI_DEV_FB_USED)",
+          "legendFormat": "{{node}} gpu{{gpu}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GPU temperature (°C)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 37
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "avg by (gpu, node) (DCGM_FI_DEV_GPU_TEMP)",
+          "legendFormat": "{{node}} gpu{{gpu}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GPU power (W)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opskeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 37
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opskeeper-prometheus"
+          },
+          "expr": "avg by (gpu, node) (DCGM_FI_DEV_POWER_USAGE)",
+          "legendFormat": "{{node}} gpu{{gpu}}",
+          "refId": "A",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt"
+        }
+      }
+    }
+  ]
+}

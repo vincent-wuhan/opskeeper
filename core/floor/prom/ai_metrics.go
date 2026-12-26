@@ -25,6 +25,12 @@ var (
 	// missing segment is not a free segment (the ledger's own D4 rule).
 	AIUsageTokensTotal *prometheus.CounterVec
 
+	// AIUsageCostUSDTotal counts the ledger's cost snapshot for each row
+	// (ai-observability D4: cost_reported_usd preferred, cost_computed_usd
+	// fallback) — the USD amount per provider/model/source/consumer/status.
+	// Same bounded label whitelist as AIUsageTokensTotal (no session/user).
+	AIUsageCostUSDTotal *prometheus.CounterVec
+
 	// AIRequestDurationSeconds observes one settled attempt's total_ms
 	// (wall clock from call start to settled reply), by provider/model/
 	// source/status. Rows whose total_ms is NULL are not observed: the
@@ -62,6 +68,13 @@ func registerAIMetrics(registerer prometheus.Registerer, log *slog.Logger) {
 		},
 		[]string{"provider", "model", "source", "status"},
 	)
+	cost := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ai_usage_cost_usd_total",
+			Help: "AI ledger cost in USD (reported preferred, computed fallback) counted at flush time, by provider, model, source, consumer and status.",
+		},
+		[]string{"provider", "model", "source", "consumer", "status"},
+	)
 	health := prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "ai_provider_health",
@@ -70,6 +83,7 @@ func registerAIMetrics(registerer prometheus.Registerer, log *slog.Logger) {
 		[]string{"provider", "state"},
 	)
 	AIUsageTokensTotal = registerOrExistingCounterVec(registerer, tokens, log)
+	AIUsageCostUSDTotal = registerOrExistingCounterVec2(registerer, cost, log, "ai_usage_cost_usd_total")
 	AIRequestDurationSeconds = registerOrExistingHistogramVec(registerer, dur, log)
 	AIProviderHealth = registerOrExistingGaugeVec(registerer, health, log)
 }
@@ -89,6 +103,15 @@ func ObserveAIUsage(provider, model, source, consumer, status string, inputToken
 	if AIRequestDurationSeconds != nil && totalMs != nil && *totalMs > 0 {
 		AIRequestDurationSeconds.WithLabelValues(provider, model, source, status).Observe(float64(*totalMs) / 1000)
 	}
+}
+
+// ObserveAICost records the USD cost of one ledger row. A non-positive
+// cost is not observed: a counter that adds 0 is a series nobody needs.
+func ObserveAICost(provider, model, source, consumer, status string, costUSD float64) {
+	if AIUsageCostUSDTotal == nil || costUSD <= 0 {
+		return
+	}
+	AIUsageCostUSDTotal.WithLabelValues(provider, model, source, consumer, status).Add(costUSD)
 }
 
 // SetAIProviderHealth records the current health classification for one
