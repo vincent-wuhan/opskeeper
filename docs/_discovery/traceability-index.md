@@ -42,4 +42,9 @@
 | C-33 | 审批指纹重审（payload_changed→rejected 不执行）、OnPayloadChanged 审计汇、RecoverGate、resume 快照无生产消费方 | biz/approval/fingerprint.go；cmd/opskeeper/approval_payload_changed_audit.go；agentkernel/recovergate.go；decorators/resume_snapshot.go | H | tech/current-architecture.md |
 | C-34 | 文档/代码不一致 9 项（A-9） | 各条 path:line 见 6 路 scout 报告与 current-architecture「文档/代码不一致」节 | H | assumptions-register A-9 |
 
+| C-35 | v2026.12.24 已发布并上生产（tag@514c9ef1，backend c2545a99）；tag→阿里云推送式 CD 全自动首跑（run 51717516521）四 job 全绿 | git tag/show；GitHub Actions run 51717516521；生产 compose bak-20261225-115323 | M | 2026-12-26 刷新；替代 C-14 的"最近 tag v2026.11.2"表述
+| C-36 | 账本开关生产已打开（ai_usage_ledger_enabled=true）；ai_usage_records 0 行（无真实 chat 用量），D.2 待真实使用后核对 | 生产 psql + 容器启动日志 "usage ledger capture armed" | M | 2026-12-26 实测
+| C-37 | Paperclip 生产集成：官方镜像 + business.yueming.xin + opskeeper-sync 插件同步中（plugin_job_runs 全 succeeded）；OPSKEEPER_PUBLIC_URL 缺失时 paperclip 端点 fail-closed 不注册 | /opt/paperclip/docker-compose.yml；生产 API 实测 | M | 2026-12-26 实测；3.2 服务账号模型仍 open
+| C-38 | openspec validate 40/40（3 个 proposal 级 change 加 skip_specs）；paperclip-feasibility 3.12 按生产证据补勾（18/27） | openspec validate --all；tasks.md 12-26 注记 | L | 2026-12-26
+
 <!-- Phase 1 recon 后追加 C-8+；interview 确认的声明以 "用户（维护者）, <date>" 为证据源。 -->
