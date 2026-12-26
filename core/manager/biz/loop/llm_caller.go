@@ -37,6 +37,8 @@ import (
 	"github.com/vincent-wuhan/opskeeper/core/domain"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigai"
 
+	"github.com/google/uuid"
+
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 )
@@ -268,6 +270,14 @@ func (c *llmCaller) Call(ctx context.Context, in CallInput) (CallOutput, error) 
 		userPrompt += "\n/no_think"
 	}
 
+	// One route id per logical request (ai-observability D5, task 3.2):
+	// minted once, off the retry loop, so every attempt of this Call —
+	// first try, retry, retry — lands on the same route and the ledger
+	// can chain them by attempt ordinal. The 1-based ordinal (attempt+1)
+	// is stamped per try on the call context; the ledger decorator copies
+	// both onto the row.
+	routeCtx := domain.WithUsageRoute(ctx, uuid.NewString())
+
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
@@ -286,7 +296,10 @@ func (c *llmCaller) Call(ctx context.Context, in CallInput) (CallOutput, error) 
 			)
 		}
 
-		callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+		callCtx, cancel := context.WithTimeout(
+			domain.WithUsageAttempt(routeCtx, attempt+1),
+			time.Duration(timeoutMs)*time.Millisecond,
+		)
 		start := time.Now()
 		reply, err := c.client.Complete(callCtx, pigmodel.Request{
 			Messages: []pigai.Message{

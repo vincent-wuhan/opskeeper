@@ -19,7 +19,8 @@
 ## 3. 供应商与路由观测
 
 - [x] 3.1 供应商健康聚合（滑动窗口错误率/P95 延迟/failover 率 → healthy/degraded/unreachable，状态转换留痕）
-- [ ] 3.2 route_id 生成与 failover 尝试链记录（attempt 序号 + 错误分类），failover 率可聚合
+- [x] 3.2 route_id 生成与 failover 尝试链记录（attempt 序号 + 错误分类），failover 率可聚合
+      2026-12-26：route_id 已由账本装饰器从 span trace id 铸（`otelgenai.client.go` 的 `newRouteID`）；补上「重试方为 attempt 定序」——`core/domain/usageroute.go` 新增 ctx 载体（`WithUsageRoute`/`WithUsageAttempt`，1-based ordinal，0=不在链中），`biz/loop/llm_caller.go` 的重试环每次调用前铸一次 route id 并盖 attempt（1、2…），`otelgenai` 装饰器优先读 ctx 上的 route/attempt、缺省回落 span trace id / 0。错误分类已有（`classifyError` → 五类）；failover 率聚合已有（`service/aiops/provider_health.go` 按 route 的 attempt 数算 `FailoverRate`）。测试：`TestUsageRouteRoundTrip` 等、`TestLedgerAttemptChainComesFromTheCallerThatRetries`、`TestCall_RetryStampsOneRouteAndOneBasedAttempts`。候选/选中明细表（`ai_routing_decisions`）按 D5 归 v2，不在本项。
 - [x] 3.3 供应商观测页：耗时分解（ttft/own/queued/retried）、健康、限额水位
 - [x] 3.4 供应商注册表读 llmpig 目录；目录删除/重命名后历史账本归属保持可读
 

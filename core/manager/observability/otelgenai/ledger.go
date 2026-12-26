@@ -21,11 +21,13 @@ import (
 // duration, or a fingerprint.
 type LedgerRecord struct {
 	// RouteID ties the attempts of one logical request together (D5).
-	// The decorator mints one per Complete call — see routeID.
+	// The retry caller stamps it on ctx (domain.WithUsageRoute); the
+	// decorator mints one from the span trace when none was stamped.
 	RouteID string
-	// Attempt is the 0-based ordinal within the route. The decorator
-	// always writes 0: a retry re-enters Complete, and which attempt
-	// this is belongs to the caller that decided to retry (3.2).
+	// Attempt is the 1-based ordinal within the route: 1 for the first
+	// try, 2 for the first retry, and so on. The caller that decided to
+	// retry stamps it on ctx (domain.WithUsageAttempt); 0 means no attempt
+	// chain was declared (single attempt, or a caller that does not retry).
 	Attempt int
 	// Source names the producing path (chat/investigator/loop/higress).
 	Source string

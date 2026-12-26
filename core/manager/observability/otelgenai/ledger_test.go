@@ -551,3 +551,32 @@ func TestLedgerFlowRolesAreFiledUnderFlow(t *testing.T) {
 		t.Errorf("sourceFor(\"workflow_ordinator\") = %q, want the fallback — the match is a flow_ prefix, not a substring", got)
 	}
 }
+
+// TestLedgerAttemptChainComesFromTheCallerThatRetries — when a retry loop
+// stamps a route and a 1-based attempt ordinal on the call context
+// (domain.WithUsageRoute / WithUsageAttempt), the ledger row must carry
+// them instead of the decorator's own per-call mint (ai-observability D5,
+// task 3.2). Two attempts of one route share RouteID and differ only in
+// Attempt, which is what the failover-rate fold and the attempt-chain
+// reconciliation read.
+func TestLedgerAttemptChainComesFromTheCallerThatRetries(t *testing.T) {
+	spy := &sinkSpy{}
+	client := NewClientWithLedger(&usageClient{reply: fullUsageReply()}, spy, "loop")
+
+	base := domain.WithUsageRoute(context.Background(), "route-3.2")
+	for i, attempt := range []int{1, 2} {
+		ctx := domain.WithUsageAttempt(base, attempt)
+		if _, err := client.Complete(ctx, pigmodel.Request{Selection: domain.ModelSelection{Model: "req-model"}}); err != nil {
+			t.Fatalf("attempt %d: Complete: %v", i+1, err)
+		}
+	}
+	if len(spy.recs) != 2 {
+		t.Fatalf("ledger rows = %d, want 2", len(spy.recs))
+	}
+	if spy.recs[0].RouteID != "route-3.2" || spy.recs[1].RouteID != "route-3.2" {
+		t.Errorf("route ids = %q, %q; want the caller-stamped route-3.2", spy.recs[0].RouteID, spy.recs[1].RouteID)
+	}
+	if spy.recs[0].Attempt != 1 || spy.recs[1].Attempt != 2 {
+		t.Errorf("attempts = %d, %d; want 1, 2 (1-based)", spy.recs[0].Attempt, spy.recs[1].Attempt)
+	}
+}
