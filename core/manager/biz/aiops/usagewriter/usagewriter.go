@@ -97,6 +97,12 @@ type Config struct {
 	// Pricer computes cost_computed_usd per row at flush time. nil = not
 	// computed; the column stays NULL exactly as before this field existed.
 	Pricer Pricer
+	// Metrics, when non-nil, is called once per row after its batch was
+	// persisted — the in-memory projection of the ledger (ai-observability
+	// D8 / task 8.1). It runs on the flush goroutine, so an implementation
+	// must be cheap and must not block. nil = no metrics, the pre-8.1
+	// behaviour exactly.
+	Metrics func(r *model.UsageRecord)
 }
 
 // Writer is the async ledger port. Construct with New, hand it to the
@@ -111,6 +117,8 @@ type Writer struct {
 	// pricer is read-only after New: set once, then only the flush
 	// goroutine calls it, so it needs no lock. Nil = pricing off.
 	pricer Pricer
+	// metrics is read-only after New, same rule as pricer; nil = off.
+	metrics func(r *model.UsageRecord)
 
 	records chan *model.UsageRecord
 	wg      sync.WaitGroup
@@ -163,6 +171,7 @@ func New(repo Repo, cfg Config, log *slog.Logger) *Writer {
 		interval: cfg.FlushInterval,
 		enabled:  cfg.Enabled,
 		pricer:   cfg.Pricer,
+		metrics:  cfg.Metrics,
 		log:      log.With(slog.String("comp", "ai-usagewriter")),
 		records:  make(chan *model.UsageRecord, cfg.QueueDepth),
 		stopped:  make(chan struct{}),
@@ -319,6 +328,15 @@ func (w *Writer) flush(rows []*model.UsageRecord) {
 		return
 	}
 	w.written.Add(uint64(len(rows)))
+	// Metrics is the ledger's in-memory projection (D8): observed after the
+	// batch was persisted, so the series count what the ledger holds.
+	if w.metrics != nil {
+		for _, r := range rows {
+			if r != nil {
+				w.metrics(r)
+			}
+		}
+	}
 }
 
 // price fills CostComputedUSD on every row of a batch. It runs on the

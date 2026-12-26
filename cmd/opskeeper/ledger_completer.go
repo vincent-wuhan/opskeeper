@@ -11,8 +11,10 @@ import (
 	pigmodel "github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 
 	"github.com/vincent-wuhan/opskeeper/core/domains/biz/setting"
+	"github.com/vincent-wuhan/opskeeper/core/floor/prom"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
 	manageraiopsdata "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
+	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/manager/observability/otelgenai"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
 
@@ -67,6 +69,17 @@ func newLedgerCompleter(
 	writer := usagewriter.New(manageraiopsdata.NewUsageRepo(db), usagewriter.Config{
 		Enabled: true,
 		Pricer:  manageraiopsdata.NewUsagePricer(db, 0, log.With(slog.String("comp", "usage-pricing"))),
+		// Ledger write also feeds the in-memory metric families
+		// (ai-observability D8 / task 8.1). Labels stay on the whitelist —
+		// provider, model, source, consumer, status — never session/user.
+		Metrics: func(r *aiopsmodel.UsageRecord) {
+			model := r.ModelServed
+			if model == "" {
+				model = r.ModelRequested
+			}
+			prom.ObserveAIUsage(r.ProviderID, model, r.Source, r.ConsumerKey, r.Status,
+				r.InputTokens, r.OutputTokens, r.TotalMs)
+		},
 	}, log.With(slog.String("comp", "usage-ledger")))
 	// Close is deferred by the caller that owns the process lifetime;
 	// main.go registers it next to the model registry's own Close.
