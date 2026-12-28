@@ -261,9 +261,25 @@ type UsageReport struct {
 	ByProvider []UsageGroup  `json:"by_provider"`
 	ByModel    []UsageGroup  `json:"by_model"`
 	BySource   []UsageGroup  `json:"by_source"`
+	// Cost-dimension breakdowns (task 4.7 成本看板): the same totals per
+	// user / task / incident / consumer / time-bucket. Team is not a
+	// ledger column (see model/aiops/budget.go) so there is no team
+	// breakdown; time buckets use the UTC hour.
+	ByUser     []UsageGroup  `json:"by_user"`
+	ByTask     []UsageGroup  `json:"by_task"`
+	ByIncident []UsageGroup  `json:"by_incident"`
+	ByConsumer []UsageGroup  `json:"by_consumer"`
+	ByTime     []TimeBucket  `json:"by_time"`
 	// Truncated is true when the reader hit the row cap: the numbers
 	// are exact over the rows read and NOT over the whole window.
 	Truncated bool `json:"truncated"`
+}
+
+// TimeBucket is one UTC-hour bucket of the time breakdown (task 4.7).
+type TimeBucket struct {
+	// HourStart is the bucket's start, truncated to the UTC hour.
+	HourStart time.Time `json:"hour_start"`
+	Totals    UsageTotals `json:"totals"`
 }
 
 // UsageQueryDTO is the filter echo (the non-pointer, JSON-friendly view
@@ -316,6 +332,11 @@ func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 	byProvider := map[string]*usageAcc{}
 	byModel := map[string]*usageAcc{}
 	bySource := map[string]*usageAcc{}
+	byUser := map[string]*usageAcc{}
+	byTask := map[string]*usageAcc{}
+	byIncident := map[string]*usageAcc{}
+	byConsumer := map[string]*usageAcc{}
+	byTime := map[string]*usageAcc{}
 	all := &usageAcc{}
 	var kept, incompleteCount int
 	for _, r := range rows {
@@ -338,6 +359,14 @@ func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 		// unknown, so a request that never reached a provider still groups.
 		bucketFor(byModel, keyOr(r.ModelServed, r.ModelRequested)).add(r)
 		bucketFor(bySource, keyOr(r.Source, "unknown")).add(r)
+		// Cost-dimension breakdowns (4.7). Bucket keys fall back to
+		// "unknown" like the provider/source ones, so rows missing an
+		// id group together instead of vanishing from the dashboard.
+		bucketFor(byUser, keyOr(r.UserID, "unknown")).add(r)
+		bucketFor(byTask, keyOr(r.TaskID, "unknown")).add(r)
+		bucketFor(byIncident, keyOr(r.IncidentID, "unknown")).add(r)
+		bucketFor(byConsumer, keyOr(r.ConsumerKey, "unknown")).add(r)
+		bucketFor(byTime, r.Ts.Truncate(time.Hour).UTC().Format(time.RFC3339)).add(r)
 	}
 	rep := &UsageReport{
 		From: q.From,
@@ -354,6 +383,11 @@ func BuildUsageReport(q UsageQuery, rows []UsageRecord) *UsageReport {
 		ByProvider: sortedGroups(byProvider),
 		ByModel:    sortedGroups(byModel),
 		BySource:   sortedGroups(bySource),
+		ByUser:     sortedGroups(byUser),
+		ByTask:     sortedGroups(byTask),
+		ByIncident: sortedGroups(byIncident),
+		ByConsumer: sortedGroups(byConsumer),
+		ByTime:     sortedTimeBuckets(byTime),
 	}
 	if q.Limit > 0 && kept >= q.Limit {
 		rep.Truncated = true
@@ -504,6 +538,26 @@ func (a *usageAcc) coverage() UsageCoverage {
 		c.UnattributedRatio = floatPtr(float64(c.Unattributed) / float64(c.Attributed+c.Unattributed))
 	}
 	return c
+}
+
+// sortedTimeBuckets converts the UTC-hour keyed fold into buckets sorted
+// by hour. Unlike the id dimensions, the chronological order is the
+// reading order for a time panel.
+func sortedTimeBuckets(m map[string]*usageAcc) []TimeBucket {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]TimeBucket, 0, len(keys))
+	for _, k := range keys {
+		ts, err := time.Parse(time.RFC3339, k)
+		if err != nil {
+			continue
+		}
+		out = append(out, TimeBucket{HourStart: ts.UTC(), Totals: m[k].totals()})
+	}
+	return out
 }
 
 func sortedGroups(m map[string]*usageAcc) []UsageGroup {

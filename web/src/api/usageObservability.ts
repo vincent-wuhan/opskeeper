@@ -123,3 +123,67 @@ export function getProviderStats(providerId: string): Promise<ProviderStats> {
     `/aiops/providers/${encodeURIComponent(providerId)}/stats`,
   );
 }
+
+// ---------------------------------------------------------------------------
+// 成本看板（ai-observability task 4.7）：GET /aiops/usage 的聚合读面。
+// 后端在查询时聚合（design D3，无投影表）；本文件只声明前端消费的字段。
+// ---------------------------------------------------------------------------
+
+// UsageReport 单桶的 totals（与服务端 UsageTotals 同形；optional 字段 =
+// 窗口内无人观测，前端显示"—"）。
+export type UsageTotals = {
+  requests?: number | null;
+  errors?: number | null;
+  error_rate?: number | null;
+  tokens?: UsageTokens | null;
+  cost_usd?: number | null;
+  cost_reported_usd?: number | null;
+  cost_computed_usd?: number | null;
+};
+
+export type UsageGroup = {
+  key: string;
+  totals: UsageTotals;
+};
+
+export type TimeBucket = {
+  hour_start: string;
+  totals: UsageTotals;
+};
+
+export type UsageCostReport = {
+  from?: string | null;
+  to?: string | null;
+  totals?: UsageTotals | null;
+  by_user?: UsageGroup[] | null;
+  by_task?: UsageGroup[] | null;
+  by_incident?: UsageGroup[] | null;
+  by_consumer?: UsageGroup[] | null;
+  by_provider?: UsageGroup[] | null;
+  by_model?: UsageGroup[] | null;
+  by_source?: UsageGroup[] | null;
+  by_time?: TimeBucket[] | null;
+  truncated?: boolean | null;
+};
+
+export type UsageCostQuery = {
+  from?: string | null;
+  to?: string | null;
+  user_id?: string | null;
+  task_id?: string | null;
+  incident_id?: string | null;
+  consumer_key?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  source?: string | null;
+  status?: string | null;
+};
+
+export function getUsageCostReport(query: UsageCostQuery = {}): Promise<UsageCostReport> {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v != null && v !== '') params.set(k, v);
+  }
+  const qs = params.toString();
+  return request<UsageCostReport>('GET', `/aiops/usage${qs ? `?${qs}` : ''}`);
+}

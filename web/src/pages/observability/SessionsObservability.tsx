@@ -85,6 +85,9 @@ export default function SessionsObservabilityPage() {
             <Link to="/admin/observability/budgets" className="hover:text-zinc-300">
               {tr('→ 预算管理', '→ Budgets')}
             </Link>
+            <Link to="/admin/observability/cost" className="hover:text-zinc-300">
+              {tr('→ 成本看板', '→ Cost dashboard')}
+            </Link>
           </span>
         }
         title={tr('会话观测', 'Session observability')}

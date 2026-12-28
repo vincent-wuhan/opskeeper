@@ -320,3 +320,55 @@ func TestServiceUsage_PassesQueryThrough(t *testing.T) {
 		t.Error("reader error must propagate")
 	}
 }
+
+// TestBuildUsageReport_CostDimensions — the cost-dashboard breakdowns
+// (task 4.7): by_user / by_task / by_incident / by_consumer group the
+// same totals the id dimensions do, and by_time buckets rows into UTC
+// hours in chronological order.
+func TestBuildUsageReport_CostDimensions(t *testing.T) {
+	rep := BuildUsageReport(usageWindow(), usageRows())
+	want := func(groups []UsageGroup, key string) UsageTotals {
+		for _, g := range groups {
+			if g.Key == key {
+				return g.Totals
+			}
+		}
+		t.Fatalf("group %q missing", key)
+		return UsageTotals{}
+	}
+	// usageRows: s1 (2 rows, user 42, task t9, consumer empty, reported
+	// 0.5 + computed 0.1... see rows 1-2), then unattributed higress rows
+	// (ck-9 on one of them).
+	// The fixture rows carry no user_id — they group under the "unknown"
+	// bucket with the full window's numbers.
+	if u := want(rep.ByUser, "unknown"); u.Requests != 4 || u.CostUSD == nil || !nearly(*u.CostUSD, 0.6) {
+		t.Errorf("user unknown = %+v", u)
+	}
+	if c := want(rep.ByConsumer, "ck-9"); c.Requests != 1 {
+		t.Errorf("consumer ck-9 = %+v", c)
+	}
+	if len(rep.ByTask) == 0 || len(rep.ByIncident) == 0 {
+		t.Errorf("by_task/by_incident should group the (unknown-bucketed) rows: %+v / %+v", rep.ByTask, rep.ByIncident)
+	}
+	if len(rep.ByTime) == 0 {
+		t.Fatal("by_time is empty; the fold must bucket rows into UTC hours")
+	}
+	// Chronological order.
+	for i := 1; i < len(rep.ByTime); i++ {
+		if !rep.ByTime[i-1].HourStart.Before(rep.ByTime[i].HourStart) {
+			t.Fatalf("by_time not chronological: %v", rep.ByTime)
+		}
+	}
+	// The whole window is one hour wide, so every row lands in one bucket
+	// with the same totals as the headline.
+	if len(rep.ByTime) != 1 {
+		t.Fatalf("by_time buckets = %d, want 1 for a 1h window", len(rep.ByTime))
+	}
+	if rep.ByTime[0].Totals.Requests != rep.Totals.Requests {
+		t.Errorf("bucket requests = %d, want %d", rep.ByTime[0].Totals.Requests, rep.Totals.Requests)
+	}
+	if rep.ByTime[0].Totals.CostUSD == nil || rep.Totals.CostUSD == nil ||
+		!nearly(*rep.ByTime[0].Totals.CostUSD, *rep.Totals.CostUSD) {
+		t.Errorf("bucket cost = %v, want %v", rep.ByTime[0].Totals.CostUSD, rep.Totals.CostUSD)
+	}
+}
