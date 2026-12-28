@@ -472,6 +472,16 @@ var Verdicts = []Verdict{
 	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets", Handler: "h.budgetCreate"},
 	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets/{id}", Handler: "h.budgetUpdate"},
 	{File: "core/manager/server/aiops/budget.go", Route: "/v1/aiops/budgets/{id}", Handler: "h.budgetDelete"},
+	// Gateway usage intake (ai-observability task 5.2). The reporter is a
+	// machine (the AI gateway), authenticated by its own service token, and
+	// the row it files IS the usage record: a ledger row carries who spent
+	// (consumer key), what was spent (tokens/cost) and when — the request's
+	// audit row would be a second copy of the same fact with no console
+	// identity behind it. The chain's answer for this route is the ledger
+	// itself, so it stays off the audit chain (same shape as the inbound
+	// webhooks above: the machine intake is audited by what it writes).
+	{File: "core/manager/server/aiops/http.go", Route: "/v1/aiops/usage/report", Handler: "h.usageReport",
+		Backlog: "machine intake (gateway service token): each accepted report writes its own ledger row, which is the record; a separate audit row would name no console caller"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/promote", Handler: "h.promoteCrystallized"},
 	{File: "core/manager/server/aiops/crystallized.go", Route: "/v1/loops/crystallized/{name}/release", Handler: "h.releaseCrystallized"},
 	{File: "core/manager/server/approval/http.go", Route: "/v1/approvals/{id}/approve", Handler: "h.approve"},
