@@ -2515,6 +2515,10 @@ func main() {
 	aiopsSvc.SetSessionReader(usageObservationSessionReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
 	aiopsSvc.SetProviderHealthReader(usageObservationHealthReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
 	aiopsSvc.SetProviderRegistry(usageObservationRegistry{view: modelView})
+	// ai-observability 7.1：AI 观测事件作为告警源进现有事件闭环——供应商
+	// 不可达（持续阈值）与会话失败率，共用 alertUC；成本异常源见 4.6 的
+	// cost_anomaly_wiring.go。
+	startAIAlertLoops(rootCtx, db, aiopsSvc, alertUC, cfg, log)
 	// Mirror the same wiring on the new graph kernel runtime when it
 	// was successfully constructed. Same searcher, two adapter shapes
 	// — see the type definitions at the bottom of this file.

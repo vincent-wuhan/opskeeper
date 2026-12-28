@@ -34,8 +34,11 @@
 # 预期是「更贵」——多三个域进 core，它们各自还有别的出边。结果是**更便宜**：
 #
 #   候选                              组内 import   跨组 import   切断的硬约束
-#   docs/manager-split.proposed 55 6 0 / 0
-#   docs/manager-split.constrained 64 4 0 / 0
+#   docs/manager-split.proposed 57 6 0 / 0
+#   docs/manager-split.constrained 66 4 0 / 0
+#
+# ai-observability 7.1 AI 告警源（biz/aiops/usagealert + SessionFailures 读查询）：
+# 组内再 +2，proposed 55 → 57、constrained 64 → 66；跨组与硬约束不变。
 #
 # ai-observability 4.6 成本异常检测（biz/aiops/usageanomaly + 读查询）：组内再 +2
 # （usageanomaly 与同域包之间的 import），proposed 53 → 55、constrained 62 → 64；
