@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagealert"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usageanomaly"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
@@ -371,3 +372,36 @@ func (r *UsageRecordRepo) TopCostContributors(ctx context.Context, dimension str
 }
 
 var _ usageanomaly.Ledger = (*UsageRecordRepo)(nil)
+
+// SessionFailures returns per-session attempt and error counts in
+// [from, to) for sessions with at least minAttempts rows — the
+// session-failure-rate detector's read (ai-observability 7.1). The
+// unattributed bucket is excluded: it is every caller without a session,
+// not one session's failure rate.
+func (r *UsageRecordRepo) SessionFailures(ctx context.Context, from, to time.Time, minAttempts int) ([]usagealert.SessionFailure, error) {
+	if minAttempts <= 0 {
+		minAttempts = 1
+	}
+	var rows []struct {
+		SessionID string
+		Attempts  int64
+		Errors    int64
+	}
+	err := r.db.WithContext(ctx).Table("ai_usage_records").
+		Select("session_id, COUNT(*) AS attempts, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS errors", model.UsageStatusError).
+		Where("ts >= ? AND ts < ? AND session_id <> '' AND session_id <> ?", from, to, model.UsageSessionUnattributed).
+		Group("session_id").
+		Having("COUNT(*) >= ?", minAttempts).
+		Order("errors DESC, session_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]usagealert.SessionFailure, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, usagealert.SessionFailure{SessionID: row.SessionID, Attempts: row.Attempts, Errors: row.Errors})
+	}
+	return out, nil
+}
+
+var _ usagealert.SessionFailureSource = (*UsageRecordRepo)(nil)

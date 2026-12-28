@@ -80,3 +80,40 @@ func TestTopCostContributorsByModelAndSession(t *testing.T) {
 		t.Errorf("unknown dimension err = %v, want ErrInvalid", err)
 	}
 }
+
+// TestSessionFailuresGroupsAndFilters — per-session attempts and errors in
+// the window; sessions below minAttempts and the unattributed bucket are
+// excluded (ai-observability 7.1).
+func TestSessionFailuresGroupsAndFilters(t *testing.T) {
+	_, repo := newUsageDB(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	at := t0.Add(-5 * time.Minute)
+	bad := anomalyRow(at, "bad", "m", "m", nil, nil)
+	bad.Status = model.UsageStatusError
+	rows := []*model.UsageRecord{
+		bad,
+		anomalyRow(at, "bad", "m", "m", nil, nil),
+		anomalyRow(at, "bad", "m", "m", nil, nil),
+		anomalyRow(at, "ok", "m", "m", nil, nil),
+		anomalyRow(t0.Add(-2*time.Hour), "old", "m", "m", nil, nil), // outside window
+		func() *model.UsageRecord { // unattributed bucket excluded
+			r := anomalyRow(at, model.UsageSessionUnattributed, "m", "m", nil, nil)
+			r.Status = model.UsageStatusError
+			return r
+		}(),
+	}
+	if err := repo.BatchInsert(ctx, rows, 10); err != nil {
+		t.Fatalf("BatchInsert: %v", err)
+	}
+	got, err := repo.SessionFailures(ctx, t0.Add(-30*time.Minute), t0, 2)
+	if err != nil {
+		t.Fatalf("SessionFailures: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("sessions = %+v, want 1 (bad with 3 attempts; ok has 1 < minAttempts)", got)
+	}
+	if got[0].SessionID != "bad" || got[0].Attempts != 3 || got[0].Errors != 1 {
+		t.Errorf("got %+v, want bad attempts=3 errors=1", got[0])
+	}
+}

@@ -2,7 +2,10 @@
 #
 # 状态：已定价的候选，不是已批准的决定。
 # 定价：make split-cost FILE=docs/manager-split.proposed
-#   → 55 条 import 留在组内，6 条跨组，最重的一条缝 3 条 import。
+#   → 57 条 import 留在组内，6 条跨组，最重的一条缝 3 条 import。
+#   （ai-observability 7.1 AI 告警源：这一行此前停在 55 / 6 / 3，而实测已是
+#     57 / 6 / 3——biz/aiops/usagealert 给 aiops 域加了 2 条组内 import，跨组与
+#     最重缝不变。
 #   （ai-observability 4.6 成本异常检测：这一行此前停在 53 / 6 / 3，而实测已是
 #     55 / 6 / 3——biz/aiops/usageanomaly 给 aiops 域加了 2 条组内 import，跨组与
 #     最重缝不变。

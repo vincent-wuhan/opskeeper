@@ -50,7 +50,8 @@
 
 ## 7. 双维度关联与统一时间线
 
-- [ ] 7.1 AI 观测事件（供应商不可达/成本异常/会话失败率）作为新告警源接入事件闭环
+- [x] 7.1 AI 观测事件（供应商不可达/成本异常/会话失败率）作为新告警源接入事件闭环
+      2026-12-26：三个源都经现有 alert 闭环（`alert.Usecase.RecordFiring` / `SystemResolveIncident`，无平行通道）——① 成本异常（4.6，`ai_cost_anomaly`）；② 供应商不可达（`biz/aiops/usagealert`：复用 service/aiops 的 ProviderHealth 分类与 StateSince 锚，unreachable 持续 ≥ 10m → `ai_provider_unreachable`，恢复时 SystemResolve）；③ 会话失败率（同包，30m 窗口 attempts ≥ 5 且失败率 ≥ 50% → `ai_session_failure_rate`，恢复即 resolve；`UsageRecordRepo.SessionFailures` 按 session 聚合、排除 unattributed）。装配：`cmd/opskeeper/ai_alert_wiring.go`（`OPSKEEPER_AI_ALERT_INTERVAL` 默认 5m），main 里 provider registry 接线后启动。测试：usagealert 4 条 + store 1 条。
 - [ ] 7.2 事件详情 AI 影响视图：时间窗 × 身份链查账本，失败率/延迟/成本对比基线
 - [ ] 7.3 统一时间线：主机事件与 AI 观测事件同轴对齐，支持按节点/供应商/会话关联
 
