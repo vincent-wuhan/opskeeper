@@ -38,8 +38,10 @@
 
 ## 5. 网关流量观测
 
-- [ ] 5.1 验证 Higress AI 用量数据面（console 统计 API 或插件），确定拉/推协议
-- [ ] 5.2 网关记录入账（source=higress，consumer/key 维度）
+- [x] 5.1 验证 Higress AI 用量数据面（console 统计 API 或插件），确定拉/推协议
+      结论（2026-12-28 仓内实测）：**没有可拉的数据面，只有推**。证据三条——① 仓内 `cmd/higress-console` 是我们自研的 consumer-resolver 控制面（`GET /v1/consumers?apikey=`），不是 AI 网关的用量数据面，生产也未部署该容器；② `plugins/opskeeper-teamharness/examples/higress-setup.sh` 是向 AgentTeams 的 `setup-mcp-proxy.sh` 注册 MCP proxy 的 out-of-band 脚本，不经手用量；③ 全仓无 `source=higress` 的账本生产者（`UsageSourceHigress` 只是 model/service 的常量）。因此协议定为**推**：网关把每次结算的调用 POST 回 manager（5.2 落端点）。
+- [x] 5.2 网关记录入账（source=higress，consumer/key 维度）
+      2026-12-28：`POST /v1/aiops/usage/report`——网关侧上报端点。鉴权用独立服务 token `OPSKEEPER_GATEWAY_USAGE_TOKEN`（与 paperclip 只读 token 分开：那个买读、这个买写，泄露影响面不同），路径精确 + 恒时比较 + 仅 POST（core/base/pkg/auth/gateway.go）。写侧 `biz/aiops/usagereport`：校验（consumer 必填、无 token 不算花销、status 限 ok/error）、映射成账本行（**source 固定 higress，不让上报方自选**；无 session 落 unattributed；时间戳取上报方给的结算时间，缺失才用到达时间），经**同一条 usagewriter 队列**落库（一个 flush 路径、一份价目快照）。装配：ledger_completer 造 reporter → service.SetUsageReporter → handler 自动识别。测试：usagereport 6 条 + auth 2 条 + handler 3 条。
 - [ ] 5.3 限流命中事件与 consumer 配额水位接入观测面
 
 ## 6. 算力观测

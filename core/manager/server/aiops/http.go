@@ -25,17 +25,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
 	biz "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/agent"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/mentions"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/llm"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
 	svc "github.com/vincent-wuhan/opskeeper/core/manager/service/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 	"github.com/vincent-wuhan/opskeeper/core/ports"
+
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagereport"
 )
 
 // AIOpsService is the narrow service contract the handler depends on.
@@ -53,6 +55,15 @@ type AIOpsService interface {
 	PostMessageStreamWithOpts(ctx context.Context, caller svc.Caller, sessionID string, content string, emit agent.Emit, opts agent.RunOptions) (*agent.Reply, error)
 	StopSession(ctx context.Context, caller svc.Caller, sessionID string) (bool, string, error)
 	UsageToday(ctx context.Context) (*biz.DailyUsage, error)
+}
+
+// UsageReportService is the gateway usage write surface (ai-observability
+// 5.2). Declared separately from AIOpsService so the write path can be
+// faked independently of the read surfaces.
+type UsageReportService interface {
+	// Report writes one gateway usage report into the ledger and returns
+	// the number of rows written (0 or 1).
+	Report(ctx context.Context, in usagereport.Report) (int, error)
 }
 
 // TraceService is the ai-session-audit read surface (tasks 3.1/3.2):
@@ -123,6 +134,9 @@ type Handler struct {
 	// usage.go / UsageService). nil = GET /v1/aiops/usage answers 501 —
 	// a service built before the ledger wave.
 	usageSvc UsageService
+	// usageReportSvc is the gateway usage write surface (see usage_report.go
+	// / UsageReportService). nil = POST /v1/aiops/usage/report answers 501.
+	usageReportSvc UsageReportService
 	// priceSvc is the ai_price_tables management surface (see price.go /
 	// PriceTableService). nil = the /v1/aiops/prices routes answer 501.
 	// Wired by SetPriceService rather than auto-detected: the usecase is
@@ -176,6 +190,9 @@ func NewHandler(s AIOpsService) *Handler {
 	if u, ok := s.(UsageService); ok {
 		h.usageSvc = u
 	}
+	if u, ok := s.(UsageReportService); ok {
+		h.usageReportSvc = u
+	}
 	// Same auto-detect for the session/provider query surface (tasks
 	// 2.1 / 3.1 / 3.3). The production *svc.Service satisfies it once its
 	// ports are wired; the routes' nil-safety lives in the service.
@@ -184,6 +201,11 @@ func NewHandler(s AIOpsService) *Handler {
 	}
 	return h
 }
+
+// SetUsageReportService overrides the gateway usage write surface. Used by
+// tests to inject an independent fake; nil clears the wiring (the route
+// then answers 501).
+func (h *Handler) SetUsageReportService(u UsageReportService) { h.usageReportSvc = u }
 
 // SetUsageService overrides the ledger query surface. Used by tests to
 // inject an independent fake; nil clears the wiring (the usage route
@@ -237,6 +259,9 @@ func (h *Handler) Register(r chi.Router) {
 	// ai-observability (task 1.5): the usage ledger query — admin-only,
 	// aggregates computed at query time (design D3). Handler in usage.go.
 	r.Get("/v1/aiops/usage", h.usageLedger)
+	// ai-observability 5.2: the gateway pushes its usage here (the only
+	// viable protocol — 5.1 found no gateway data plane to poll).
+	r.Post("/v1/aiops/usage/report", h.usageReport)
 	// ai-observability query surface (tasks 2.1 / 3.1 / 3.3 / 3.4): the
 	// session projection and provider health/stats — admin-only,
 	// aggregates computed at query time (design D3 / D5). Handlers in

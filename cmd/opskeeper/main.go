@@ -1137,7 +1137,7 @@ func main() {
 	// asymmetry the dump hook chose (the default path must not grow a
 	// queue it never uses). The identity chain itself is stamped per turn
 	// by chatruntime (stampUsageIdentity) and read off ctx here.
-	llmClient, chatUsageObserver := newLedgerCompleter(modelRegistry, db, settingSvc, rootCtx, log)
+	llmClient, chatUsageObserver, usageReporter := newLedgerCompleter(modelRegistry, db, settingSvc, rootCtx, log)
 
 	// manager/edge biz + service + server.
 	edgeRepo := manageredgedata.NewRepo(db)
@@ -2515,6 +2515,11 @@ func main() {
 	aiopsSvc.SetSessionReader(usageObservationSessionReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
 	aiopsSvc.SetProviderHealthReader(usageObservationHealthReader{repo: manageraiopsdata.NewUsageRecordRepo(db)})
 	aiopsSvc.SetProviderRegistry(usageObservationRegistry{view: modelView})
+	// ai-observability 5.2: the gateway pushes usage through the same
+	// ledger writer (source=higress, consumer dimension).
+	if usageReporter != nil {
+		aiopsSvc.SetUsageReporter(usageReporter)
+	}
 	// ai-observability 7.1：AI 观测事件作为告警源进现有事件闭环——供应商
 	// 不可达（持续阈值）与会话失败率，共用 alertUC；成本异常源见 4.6 的
 	// cost_anomaly_wiring.go。
