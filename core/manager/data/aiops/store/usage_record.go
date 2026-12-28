@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usageanomaly"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagebudget"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
@@ -314,3 +315,59 @@ func budgetScopeColumn(scopeType string) (string, bool) {
 	}
 	return "", false
 }
+
+// CostWindow sums the ledger's cost snapshot in [from, to) — reported
+// preferred, computed fallback, the same COALESCE the budget fold and the
+// usage API read (D4). It is the cost-anomaly detector's current/baseline
+// read (ai-observability 4.6).
+func (r *UsageRecordRepo) CostWindow(ctx context.Context, from, to time.Time) (float64, error) {
+	var row struct{ CostUSD float64 }
+	err := r.db.WithContext(ctx).Table("ai_usage_records").
+		Select("COALESCE(SUM(COALESCE(cost_reported_usd, cost_computed_usd)), 0) AS cost_usd").
+		Where("ts >= ? AND ts < ?", from, to).
+		Scan(&row).Error
+	if err != nil {
+		return 0, err
+	}
+	return row.CostUSD, nil
+}
+
+// TopCostContributors returns the largest cost buckets in [from, to) for
+// one of the usageanomaly.Dimension* names (model | session), cost desc.
+// The model bucket is ModelServed, falling back to ModelRequested — the
+// same identity rule the session views use.
+func (r *UsageRecordRepo) TopCostContributors(ctx context.Context, dimension string, from, to time.Time, limit int) ([]usageanomaly.Contribution, error) {
+	var bucketExpr string
+	switch dimension {
+	case usageanomaly.DimensionModel:
+		bucketExpr = "COALESCE(NULLIF(model_served, ''), model_requested)"
+	case usageanomaly.DimensionSession:
+		bucketExpr = "session_id"
+	default:
+		return nil, fmt.Errorf("%w: unknown dimension %q", errs.ErrInvalid, dimension)
+	}
+	if limit <= 0 {
+		limit = 1
+	}
+	var rows []struct {
+		Bucket  string
+		CostUSD float64
+	}
+	err := r.db.WithContext(ctx).Table("ai_usage_records").
+		Select(bucketExpr+" AS bucket, COALESCE(SUM(COALESCE(cost_reported_usd, cost_computed_usd)), 0) AS cost_usd").
+		Where("ts >= ? AND ts < ?", from, to).
+		Group(bucketExpr).
+		Order("cost_usd DESC").
+		Limit(limit).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]usageanomaly.Contribution, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, usageanomaly.Contribution{Key: row.Bucket, CostUSD: row.CostUSD})
+	}
+	return out, nil
+}
+
+var _ usageanomaly.Ledger = (*UsageRecordRepo)(nil)

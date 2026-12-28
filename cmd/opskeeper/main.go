@@ -2333,6 +2333,9 @@ func main() {
 	// 审批执行器），先于 runtime——kernel 要拿它的门。管理路由在路由区挂
 	// （那里才有 handler 与 protected）。
 	budgetWiring := assembleBudgetLoop(db, dailyBudget, approvalUC, alertUC, rootCtx, cfg, log)
+	// ai-observability 4.6：成本环比异常检测循环（24h 窗口对 7 日日均基线；
+	// 超阈值走同一个 alert 闭环）。detector 自身无 goroutine，循环在此启动。
+	startCostAnomalyLoop(rootCtx, db, alertUC, cfg, log)
 	if kernel.UsesChatRuntime() {
 		rt, rterr := buildAIOpsRuntime(rootCtx, cfg, llmClient, toolsReg, aiopsRepo, fbClient, edgeUC, deviceUC, reg, log, bootstrapSkillReg, bootstrapAgentReg, llmSettingsResolver, kernelWiring{
 			Kernel:                 kernel,

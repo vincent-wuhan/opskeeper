@@ -31,7 +31,8 @@
 - [x] 4.3 `ai_budgets` 表 + 预算管理（scope × 周期 × token/成本上限）——#172
 - [x] 4.4 预算超限 alert 动作接入现有告警闭环——#172
 - [x] 4.5 预算 block 动作生成 proposal 走 HITL 审批——#172。~~拦截检查 `Allow` 尚未挂载~~ **已由 `ai-usage-identity` C 组挂载（#203，2026-12-24）**：`agentkernel.Budget.Gate` 在 kernel 每轮模型调用前查 `usagebudget.Allow`（scope 取自调用 ctx 的身份链），评估器 tick / 告警 / 提案 / 审批执行器 / 管理路由同步接线；端到端链（超限 → 提案 → 批准 → 拒绝）有真库测试钉住
-- [ ] 4.6 成本环比异常检测与异常告警（含突增倍数与主要贡献维度）
+- [x] 4.6 成本环比异常检测与异常告警（含突增倍数与主要贡献维度）
+      2026-12-26：`biz/aiops/usageanomaly`——滚动窗口（默认 24h）成本 vs 前 7 日日均基线；基线>0、当前 ≥ 最小金额（默认 $1）、比值 ≥ 阈值（默认 2.0×）→ 经 `alert.Usecase.RecordFiring` 记 `ai_cost_anomaly`（按 UTC 日期去重；详情含突增倍数 + 主要贡献 model/session）。存储读侧 `UsageRecordRepo.CostWindow` / `TopCostContributors`（reported 优先/computed 回退，ModelServed 回落 ModelRequested）；`cmd/opskeeper/cost_anomaly_wiring.go` 装配循环（`OPSKEEPER_AI_COST_ANOMALY_INTERVAL`，默认 1h），挂在 main 的 budget 环旁。测试：detector 5 条 + store 2 条。
 - [ ] 4.7 成本看板：按团队/用户/任务/事件/供应商/模型/时间段聚合
 
 ## 5. 网关流量观测
