@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import AIImpactPanel from '@/pages/observability/AIImpactPanel';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -189,6 +190,11 @@ export default function IncidentDetailPage() {
                 <div id="incident-panel-detail" role="tabpanel" aria-labelledby="incident-tab-detail" className="space-y-6 px-6 py-6">
                   <InvestigationReportPanel incidentId={incident.id} />
                   <AIInitialDiagnosisPanel incident={incident} events={events} />
+                  <AIImpactPanel
+                    incidentId={incident.id}
+                    firedAt={incident.fired_at}
+                    resolvedAt={incident.resolved_at}
+                  />
                   <AgentTimelinePanel incidentId={incident.id} />
                   <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
                     <Timeline events={events} />
