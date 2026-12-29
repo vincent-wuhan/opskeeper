@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagereport"
 )
 
 // ---------- ledger row (query-facing shape) ----------
@@ -265,11 +267,11 @@ type UsageReport struct {
 	// user / task / incident / consumer / time-bucket. Team is not a
 	// ledger column (see model/aiops/budget.go) so there is no team
 	// breakdown; time buckets use the UTC hour.
-	ByUser     []UsageGroup  `json:"by_user"`
-	ByTask     []UsageGroup  `json:"by_task"`
-	ByIncident []UsageGroup  `json:"by_incident"`
-	ByConsumer []UsageGroup  `json:"by_consumer"`
-	ByTime     []TimeBucket  `json:"by_time"`
+	ByUser     []UsageGroup `json:"by_user"`
+	ByTask     []UsageGroup `json:"by_task"`
+	ByIncident []UsageGroup `json:"by_incident"`
+	ByConsumer []UsageGroup `json:"by_consumer"`
+	ByTime     []TimeBucket `json:"by_time"`
 	// Truncated is true when the reader hit the row cap: the numbers
 	// are exact over the rows read and NOT over the whole window.
 	Truncated bool `json:"truncated"`
@@ -278,7 +280,7 @@ type UsageReport struct {
 // TimeBucket is one UTC-hour bucket of the time breakdown (task 4.7).
 type TimeBucket struct {
 	// HourStart is the bucket's start, truncated to the UTC hour.
-	HourStart time.Time `json:"hour_start"`
+	HourStart time.Time   `json:"hour_start"`
 	Totals    UsageTotals `json:"totals"`
 }
 
@@ -318,6 +320,27 @@ func (s *Service) Usage(ctx context.Context, q UsageQuery) (*UsageReport, error)
 // SetUsageReader wires the ledger read port. Nil clears it (the
 // endpoint then answers 501).
 func (s *Service) SetUsageReader(r UsageReader) { s.usageReader = r }
+
+// UsageReporter is the gateway usage write port (ai-observability 5.2).
+// *usagereport.Usecase satisfies it.
+type UsageReporter interface {
+	// Report writes one gateway usage report into the ledger and returns
+	// the number of rows written (0 or 1).
+	Report(ctx context.Context, in usagereport.Report) (int, error)
+}
+
+// SetUsageReporter wires the gateway usage write port. Nil clears it (the
+// endpoint then answers 501).
+func (s *Service) SetUsageReporter(r UsageReporter) { s.usageReporter = r }
+
+// Report accepts one gateway usage report (ai-observability 5.2). It is
+// the service's implementation of the handler's UsageReportService.
+func (s *Service) Report(ctx context.Context, in usagereport.Report) (int, error) {
+	if s == nil || s.usageReporter == nil {
+		return 0, errs.ErrNotWiredYet
+	}
+	return s.usageReporter.Report(ctx, in)
+}
 
 // BuildUsageReport folds rows into the response. Pure: the arithmetic is
 // pinned by tests without a store.

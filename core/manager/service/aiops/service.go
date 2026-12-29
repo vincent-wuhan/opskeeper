@@ -34,13 +34,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
+	wsfanout "github.com/vincent-wuhan/opskeeper/core/base/pkg/wsfanout"
 	biz "github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/agent"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/chatruntime"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
-	"github.com/vincent-wuhan/opskeeper/core/base/pkg/tenantctx"
-	wsfanout "github.com/vincent-wuhan/opskeeper/core/base/pkg/wsfanout"
 )
 
 // RoleAdmin / RoleViewer are the two roles this service branches on. They
@@ -212,6 +212,10 @@ type Service struct {
 	// the LEDGER workstream's store is wired via SetUsageReader by the
 	// integrator (cmd/opskeeper is owned by the integration wave).
 	usageReader UsageReader
+	// usageReporter is the gateway usage write port (usage_ledger.go,
+	// ai-observability 5.2). Nil = the gateway report endpoint answers
+	// 501; the gateway's own calls are unaffected either way.
+	usageReporter UsageReporter
 
 	// sessionReader is the session-projection read port (usage_sessions.go,
 	// task 2.1). nil-safe: unwired, GET /v1/aiops/usage/sessions answers

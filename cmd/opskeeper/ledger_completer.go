@@ -12,6 +12,7 @@ import (
 
 	"github.com/vincent-wuhan/opskeeper/core/domains/biz/setting"
 	"github.com/vincent-wuhan/opskeeper/core/floor/prom"
+	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagereport"
 	"github.com/vincent-wuhan/opskeeper/core/manager/biz/aiops/usagewriter"
 	manageraiopsdata "github.com/vincent-wuhan/opskeeper/core/manager/data/aiops/store"
 	aiopsmodel "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
@@ -53,9 +54,9 @@ func newLedgerCompleter(
 	settingSvc *setting.Service,
 	rootCtx context.Context,
 	log *slog.Logger,
-) (pigmodel.Completer, ports.UsageObserver) {
+) (pigmodel.Completer, ports.UsageObserver, *usagereport.Usecase) {
 	if !settingSvc.AgentUsageLedgerEnabled(rootCtx) {
-		return otelgenai.NewClient(registry), nil
+		return otelgenai.NewClient(registry), nil, nil
 	}
 	// Cost slice (ai-observability 4.2): the writer prices each row at
 	// flush time against the table in effect at the row's own TS — the
@@ -96,5 +97,7 @@ func newLedgerCompleter(
 		writer.Close()
 	}()
 	log.Info("llm: usage ledger capture armed (admin flag on); rows persist to ai_usage_records with batched flush")
-	return otelgenai.NewClientWithLedger(registry, newLedgerSink(writer), "chat"), newUsageObserver(writer)
+	// The gateway writes through the same writer (ai-observability 5.2):
+	// one queue, one flush path, one pricing snapshot.
+	return otelgenai.NewClientWithLedger(registry, newLedgerSink(writer), "chat"), newUsageObserver(writer), usagereport.NewUsecase(writer)
 }

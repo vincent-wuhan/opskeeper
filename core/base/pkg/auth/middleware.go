@@ -32,6 +32,15 @@ func Middleware(signer *Signer) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r.WithContext(tenantctx.With(r.Context(), t)))
 				return
 			}
+			if gatewayServiceTokenPass(r) {
+				// gateway usage 上报 token：仅 POST /v1/aiops/usage/report 放行，
+				// 注入受限服务身份（viewer、无 user、非 superuser）——上报只写账本行，
+				// 不给任何控制面读权限。
+				t := tenantctx.Tenant{Role: tenantctx.RoleViewer, Email: GatewayUsageEmail}
+				tenantctx.SetOnSlot(r.Context(), t)
+				next.ServeHTTP(w, r.WithContext(tenantctx.With(r.Context(), t)))
+				return
+			}
 			if walkerServiceTokenPass(r) {
 				// paperclip walker service token：仅门 A 决议端点放行，
 				// 注入受限服务身份（handler 内 requireAdminOrWalkerToken 仍校验）
