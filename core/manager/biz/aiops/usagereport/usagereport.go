@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/vincent-wuhan/opskeeper/core/base/pkg/errs"
+	"github.com/vincent-wuhan/opskeeper/core/pig/pigmodel"
 	model "github.com/vincent-wuhan/opskeeper/core/manager/model/aiops"
 )
 
@@ -81,7 +82,11 @@ func (r Report) Validate() error {
 	if strings.TrimSpace(r.ConsumerKey) == "" {
 		return fmt.Errorf("%w: consumer_key is required", ErrInvalidReport)
 	}
-	if r.InputTokens <= 0 && r.OutputTokens <= 0 {
+	// A refused call (rate_limited) consumed nothing — that report is
+	// still meaningful, it is the 5.3 limit-hit record. So the token rule
+	// applies only to settled (ok) rows: a row that claims success but
+	// reports no tokens says nothing about spend.
+	if !(r.Status == model.UsageStatusError) && r.InputTokens <= 0 && r.OutputTokens <= 0 {
 		return fmt.Errorf("%w: a report with no tokens says nothing about spend", ErrInvalidReport)
 	}
 	if r.Status != "" && r.Status != model.UsageStatusOK && r.Status != model.UsageStatusError {
@@ -89,6 +94,19 @@ func (r Report) Validate() error {
 	}
 	if r.Attempt < 0 {
 		return fmt.Errorf("%w: attempt must not be negative", ErrInvalidReport)
+	}
+	// An error row must carry its class: the class is what the gateway
+	// surfaces as a rate-limit hit (rate_limited) vs an upstream fault,
+	// and the observability surface aggregates on it (5.3). An error row
+	// without a class would be invisible to that aggregation.
+	if r.Status == model.UsageStatusError && strings.TrimSpace(r.ErrorClass) == "" {
+		return fmt.Errorf("%w: an error report must carry error_class", ErrInvalidReport)
+	}
+	// A limited (rejected) call consumed no tokens: the ledger's own rule
+	// for a refused request is "no tokens, no cost" (D4), so a rate-limit
+	// report claiming spend is contradictory.
+	if r.ErrorClass == pigmodel.ErrorClassRateLimited && (r.InputTokens > 0 || r.OutputTokens > 0) {
+		return fmt.Errorf("%w: a rate-limited report must not claim tokens (the call was refused)", ErrInvalidReport)
 	}
 	return nil
 }

@@ -42,7 +42,8 @@
       结论（2026-12-28 仓内实测）：**没有可拉的数据面，只有推**。证据三条——① 仓内 `cmd/higress-console` 是我们自研的 consumer-resolver 控制面（`GET /v1/consumers?apikey=`），不是 AI 网关的用量数据面，生产也未部署该容器；② `plugins/opskeeper-teamharness/examples/higress-setup.sh` 是向 AgentTeams 的 `setup-mcp-proxy.sh` 注册 MCP proxy 的 out-of-band 脚本，不经手用量；③ 全仓无 `source=higress` 的账本生产者（`UsageSourceHigress` 只是 model/service 的常量）。因此协议定为**推**：网关把每次结算的调用 POST 回 manager（5.2 落端点）。
 - [x] 5.2 网关记录入账（source=higress，consumer/key 维度）
       2026-12-28：`POST /v1/aiops/usage/report`——网关侧上报端点。鉴权用独立服务 token `OPSKEEPER_GATEWAY_USAGE_TOKEN`（与 paperclip 只读 token 分开：那个买读、这个买写，泄露影响面不同），路径精确 + 恒时比较 + 仅 POST（core/base/pkg/auth/gateway.go）。写侧 `biz/aiops/usagereport`：校验（consumer 必填、无 token 不算花销、status 限 ok/error）、映射成账本行（**source 固定 higress，不让上报方自选**；无 session 落 unattributed；时间戳取上报方给的结算时间，缺失才用到达时间），经**同一条 usagewriter 队列**落库（一个 flush 路径、一份价目快照）。装配：ledger_completer 造 reporter → service.SetUsageReporter → handler 自动识别。测试：usagereport 6 条 + auth 2 条 + handler 3 条。
-- [ ] 5.3 限流命中事件与 consumer 配额水位接入观测面
+- [x] 5.3 限流命中事件与 consumer 配额水位接入观测面
+      2026-12-26（分两半，各有着落）：**限流命中事件**——网关上报协议已能表达：`status=error` + `error_class=rate_limited` 即一条限流命中记录，账本按 error_class 聚合即是「按时间与 consumer 聚合的限流事件」。本次补两条校验规则让协议自洽：错误行必须带 error_class（观测面按它聚合，缺了就不可见）；rate_limited 行不得声明 tokens（被拒的调用没有花销，D4 的「无 token 无成本」规则）。**consumer 配额水位**——已由预算机制承载：`ai_budgets` scope=consumer 就是「配额上限 + 当前窗口已用」，Budgets 页已展示 used/limit 水位条与预警态（超限走 4.4 的 alert/block 闭环），无需第二套配额表。测试：usagereport 新增 2 条（限流行落账形状、错误行必须带 class、带 token 的限流行被拒）。
 
 ## 6. 算力观测
 

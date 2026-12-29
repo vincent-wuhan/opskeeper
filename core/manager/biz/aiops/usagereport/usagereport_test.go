@@ -138,3 +138,57 @@ func TestReportWithoutWriterIsNotAnError(t *testing.T) {
 		t.Errorf("written = %d, want 0", n)
 	}
 }
+
+// TestReportRateLimitedRowIsALimitHit — a rate-limited report is the
+// 5.3 "限流命中事件": status=error with the rate_limited class and zero
+// tokens (the call was refused, nothing was spent). A report claiming
+// tokens on a limited call is contradictory and refused.
+func TestReportRateLimitedRowIsALimitHit(t *testing.T) {
+	w := &fakeWriter{}
+	u := NewUsecase(w)
+	limited := Report{
+		ConsumerKey: "acme",
+		ProviderID:  "openai",
+		Status:      model.UsageStatusError,
+		ErrorClass:  "rate_limited",
+	}
+	if _, err := u.Report(context.Background(), limited); err != nil {
+		t.Fatalf("Report: %v", err)
+	}
+	row := w.rows[0]
+	if row.Source != model.UsageSourceHigress || row.Status != model.UsageStatusError {
+		t.Errorf("row source/status = %q/%q", row.Source, row.Status)
+	}
+	if row.ErrorClass != "rate_limited" {
+		t.Errorf("error_class = %q, want rate_limited", row.ErrorClass)
+	}
+	if row.InputTokens != 0 || row.OutputTokens != 0 {
+		t.Errorf("tokens = %d/%d, want 0/0 (refused call spent nothing)", row.InputTokens, row.OutputTokens)
+	}
+
+	// The contradictory shape is refused.
+	bad := limited
+	bad.InputTokens = 500
+	if _, err := u.Report(context.Background(), bad); !errors.Is(err, errs.ErrInvalid) {
+		t.Errorf("limited report with tokens: err = %v, want ErrInvalid", err)
+	}
+	if len(w.rows) != 1 {
+		t.Errorf("a refused report wrote %d rows, want 1 total", len(w.rows))
+	}
+}
+
+// TestReportErrorWithoutClassIsRefused — an error row must name its class,
+// because the observability surface aggregates on it (5.3).
+func TestReportErrorWithoutClassIsRefused(t *testing.T) {
+	w := &fakeWriter{}
+	u := NewUsecase(w)
+	in := okReport()
+	in.Status = model.UsageStatusError
+	in.ErrorClass = ""
+	if _, err := u.Report(context.Background(), in); !errors.Is(err, errs.ErrInvalid) {
+		t.Errorf("err = %v, want ErrInvalid", err)
+	}
+	if len(w.rows) != 0 {
+		t.Errorf("a refused report wrote %d rows", len(w.rows))
+	}
+}
