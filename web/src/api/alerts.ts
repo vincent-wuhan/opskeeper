@@ -28,10 +28,17 @@ export type Incident = {
 
 export type IncidentListResp = { items: Incident[]; total: number };
 
-export function listIncidents(params: { status?: string; severity?: string; page?: number; pageSize?: number }) {
+export function listIncidents(params: {
+  status?: string;
+  severity?: string;
+  rule_key?: string;
+  page?: number;
+  pageSize?: number;
+}) {
   const qs = new URLSearchParams();
   if (params.status) qs.set('status', params.status);
   if (params.severity) qs.set('severity', params.severity);
+  if (params.rule_key) qs.set('rule_key', params.rule_key);
   if (params.page) qs.set('page', String(params.page));
   if (params.pageSize) qs.set('page_size', String(params.pageSize));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
