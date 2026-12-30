@@ -4430,6 +4430,14 @@ func main() {
 		})
 	}
 
+	// ai_usage_records retention sweeper (ai-observability 8.3): fold
+	// complete UTC days older than the retention window (default 90d,
+	// OPSKEEPER_AI_USAGE_RETENTION_DAYS) into ai_usage_daily and delete
+	// them from the hot table. Runs unconditionally — the flag read at
+	// boot (newLedgerCompleter) only gates writes, the rows already
+	// written still age out.
+	startUsageRetentionLoop(egCtx, db, log)
+
 	// Device presence reconciler: per-event MarkOnline/MarkOffline can't
 	// flip a device offline when its edge no longer exists (hard delete) or
 	// re-registered under a new fingerprint, and a manager restart while an

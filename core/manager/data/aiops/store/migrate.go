@@ -75,6 +75,10 @@ func Migrate(db *gorm.DB) error {
 		// reader is the evaluator that aggregates ai_usage_records. See
 		// model.AIBudget.
 		&model.AIBudget{},
+		// ai_usage_daily (ai-observability 8.3) — the downsampled daily
+		// archive of ai_usage_records, keeping the cost trend after the
+		// per-attempt rows age out of the retention window.
+		&model.UsageDaily{},
 	)
 	// ai_usage_records.source 的 CHECK 约束加 'flow'（ai-usage-identity
 	// A.7）。AutoMigrate 不改既有表的 CHECK——老部署带着四值约束，flow 行会
