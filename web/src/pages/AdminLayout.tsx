@@ -75,6 +75,7 @@ function observabilityChildren() {
     // admin-only（含成本口径），靠上面的 observabilityExpanded 过滤。
     { to: 'observability/prices', icon: Coins, label: tr('价目管理', 'Price tables') },
     { to: 'observability/budgets', icon: Gauge, label: tr('预算管理', 'Budgets') },
+    { to: 'observability/cost', icon: Activity, label: tr('成本看板', 'Cost dashboard') },
   ];
 }
 
