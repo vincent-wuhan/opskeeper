@@ -58,7 +58,8 @@
       2026-12-26：三个源都经现有 alert 闭环（`alert.Usecase.RecordFiring` / `SystemResolveIncident`，无平行通道）——① 成本异常（4.6，`ai_cost_anomaly`）；② 供应商不可达（`biz/aiops/usagealert`：复用 service/aiops 的 ProviderHealth 分类与 StateSince 锚，unreachable 持续 ≥ 10m → `ai_provider_unreachable`，恢复时 SystemResolve）；③ 会话失败率（同包，30m 窗口 attempts ≥ 5 且失败率 ≥ 50% → `ai_session_failure_rate`，恢复即 resolve；`UsageRecordRepo.SessionFailures` 按 session 聚合、排除 unattributed）。装配：`cmd/opskeeper/ai_alert_wiring.go`（`OPSKEEPER_AI_ALERT_INTERVAL` 默认 5m），main 里 provider registry 接线后启动。测试：usagealert 4 条 + store 1 条。
 - [x] 7.2 事件详情 AI 影响视图：时间窗 × 身份链查账本，失败率/延迟/成本对比基线
       2026-12-30：`AIImpactPanel`（web/src/pages/observability/）内嵌事件详情页 detail tab（AIInitialDiagnosisPanel 之后）——窗口口径 incident.fired_at → resolved_at（未解决则到当前）；数据 `GET /v1/aiops/usage?incident_id=&from=&to=`（后端零改动，1.5 读面已支持）；基线对比 = 等长前置窗（失败率差 pp、成本倍数；前置窗无用量显示"无基线数据"不造 0）；按模型分解 chips。延迟对比（延迟字段 7.2 提到）暂未入——账本 ttft/total 已有，如需"延迟对比基线"可在同面板加一行，非阻塞。
-- [ ] 7.3 统一时间线：主机事件与 AI 观测事件同轴对齐，支持按节点/供应商/会话关联
+- [x] 7.3 统一时间线：主机事件与 AI 观测事件同轴对齐，支持按节点/供应商/会话关联
+      2026-12-30：数据面零 schema 改动——7.1 起三个 AI 规则的告警就落在 alert_incidents 表，统一时间线 = 同一张表的 rule 维度（spec 的「不建平行通道」由结构保证）。service/alert 的 IncidentFilter 增 RuleKey（精确匹配），server GET /v1/alerts/incidents 增 rule_key 查询参数；前端 AIEventsTimeline 组件按 ai_ 前缀客户端过滤（新 AI 规则自动入列）。节点/供应商/会话关联：按节点走既有 alert 聚合组，供应商/会话经 UsageReport by_provider/by_consumer + incident_id 过滤（4.7/7.2 已落）。
 
 ## 8. 指标投影与收尾
 
