@@ -27,6 +27,12 @@ type Caller struct {
 type IncidentFilter struct {
 	Status   string
 	Severity string
+	// RuleKey filters incidents to one alert rule (exact match on the
+	// incident's rule column). Empty = any rule. Added for the AI
+	// observability surfaces, which list the AI sources'
+	// incidents (ai_cost_anomaly / ai_provider_unreachable /
+	// ai_session_failure_rate) alongside host incidents (task 7.3).
+	RuleKey  string
 	Query    string
 	Page     int
 	PageSize int
@@ -256,6 +262,7 @@ func (s *Service) ListIncidents(ctx context.Context, _ Caller, in IncidentFilter
 	rows, err := s.uc.ListIncidents(ctx, bizalert.IncidentFilter{
 		Status:   in.Status,
 		Severity: in.Severity,
+		RuleKey:  in.RuleKey,
 		Limit:    limit,
 		Offset:   offset,
 	})
@@ -296,6 +303,7 @@ func (s *Service) CountIncidents(ctx context.Context, _ Caller, in IncidentFilte
 	return s.uc.CountIncidents(ctx, bizalert.IncidentFilter{
 		Status:   in.Status,
 		Severity: in.Severity,
+		RuleKey:  in.RuleKey,
 	})
 }
 

@@ -284,6 +284,7 @@ func (h *Handler) listIncidents(w http.ResponseWriter, r *http.Request) {
 	filter := svc.IncidentFilter{
 		Status:   r.URL.Query().Get("status"),
 		Severity: r.URL.Query().Get("severity"),
+		RuleKey:  r.URL.Query().Get("rule_key"),
 		Query:    r.URL.Query().Get("query"),
 		Page:     intQuery(r, "page", 1),
 		PageSize: intQuery(r, "page_size", 20),
