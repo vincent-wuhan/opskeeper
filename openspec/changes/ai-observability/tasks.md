@@ -47,10 +47,18 @@
 
 ## 6. 算力观测
 
-- [ ] 6.1 collector 扩展点接入 GPU 采集（DCGM 或 NVML：利用率/显存/温度/功耗，按节点）
-- [ ] 6.2 设备拓扑 GPU 节点标识与下钻
-- [ ] 6.3 算力水位告警（阈值可配）接入告警闭环
-- [ ] 6.4 task → runtime → node 映射查询：从算力告警下钻受影响任务与会话
+> **2026-12-30 显式延后（同 adapter-host-slice-s0 8.x 的处理方式）：6.1–6.4
+> 全部依赖 NVIDIA GPU 硬件 / DCGM exporter / NVML——开发机（Apple Silicon）
+> 与生产（8.130.126.29，lspci 无 NVIDIA 设备）均无 GPU，无法真实验证。
+> Grafana 看板的算力水位面板已预留（8.2 的 DCGM 四面板）；接入条件 =
+> 出现带 GPU 的节点。6.3 的告警闭环与 6.4 的 task→runtime→node 映射
+> 本身已在库（告警走 7.1 的 metric_raw 闭环；三级映射 D7 注记在库），
+> 缺的只是 GPU 指标源。
+
+- [ ] 6.1 collector 扩展点接入 GPU 采集（DCGM 或 NVML：利用率/显存/温度/功耗，按节点）——**延后：需 GPU 硬件**
+- [ ] 6.2 设备拓扑 GPU 节点标识与下钻——**延后：依赖 6.1 的 GPU 指标**
+- [ ] 6.3 算力水位告警（阈值可配）接入告警闭环——**延后：依赖 6.1 的 GPU 指标**（闭环本身 7.1 已接，metric_raw 阈值规则机制在库）
+- [ ] 6.4 task → runtime → node 映射查询：从算力告警下钻受影响任务与会话——**延后：依赖 6.3 的算力告警**（三级映射 runtimemgmt 表族已在库，D7）
 
 ## 7. 双维度关联与统一时间线
 
@@ -69,4 +77,4 @@
       2026-12-26：`ai-observability.json`（uid `opskeeper-ai-observability`）——用量与成本（tokens/cost 按 provider/source/direction、时长与请求）、供应商健康（`ai_provider_health` 状态、错误率、P95、按 provider/status 请求）、算力水位（DCGM `DCGM_FI_DEV_GPU_UTIL/FB_USED/GPU_TEMP/POWER_USAGE`，待 6.1 接 GPU collector）。落三处：deploy/grafana、deploy/install/grafana 的 provisioning/dashboards/json 与 `core/domains/biz/grafana/dashboards/`（内嵌、Grafana sync 推送）；dashboards_test 的 knownMetrics/ownedPrefixes 增 `ai_` 族。同时补 `ai_usage_cost_usd_total{provider,model,source,consumer,status}` 指标（reported 优先/computed 回退）供成本面板。
 - [x] 8.3 账本保留窗口与降采样归档策略落地（依 Open Questions 结论）
       2026-12-30：决策——热数据保留 90 天（`OPSKEEPER_AI_USAGE_RETENTION_DAYS`，<=0 关闭），归档走**降采样日表** `ai_usage_daily`（day × provider × model × source × status：requests/errors/input/output/cost），不引对象存储（无需新基建、跟 aiops 表一起备份）。`UsageRecordRepo.RollupAndPrune`：只归档 cutoff 之前的**完整 UTC 日**，按日事务（聚合 upsert + 删热行同事务，重跑幂等）；`cmd/opskeeper/ledger_retention_wiring.go` 启动+每小时 sweep（与 dump sweeper 同形）。测试：`usage_retention_test.go` 2 条（完整日归档+幂等、未完整日保留）。
-- [ ] 8.4 端到端验证：合成一次"GPU 节点退化 → 会话延迟/成本变化 → 告警与事件关联"的演示数据链路
+- [ ] 8.4 端到端验证：合成一次"GPU 节点退化 → 会话延迟/成本变化 → 告警与事件关联"的演示数据链路——**延后：依赖 6.x 的 GPU 指标源**（其余链路——账本、告警源、统一时间线、AI 影响视图——已分别在 4.6/7.1/7.2/7.3 落地，接入后即可串联）
